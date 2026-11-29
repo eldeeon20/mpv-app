@@ -1,17 +1,20 @@
 # MediaBlock: formato MLDX
 
-Este documento describe el formato que implementa actualmente el código:
-`shake256-xor-v1`. El archivo físico empieza con la firma `MLDX` y la versión
-`1`. El salt del molde es público; las claves no se guardan en el `.mld`.
+Este documento describe `shake256-xor-v2`. El archivo físico empieza con la
+firma `MLDX` y la versión `2`. El salt del molde es público; las llaves no se
+guardan en el `.mld`.
 
 ## Vista general
 
 ```mermaid
 flowchart TD
-    P["Pass del molde"] --> KDF["SHAKE256: 1024 B de secreto + 64 B de salt"]
-    A["Clave local de la app"] --> KDF
-    KDF --> ARGON["Argon2id: 128 MiB, 2 iteraciones"]
-    ARGON --> KM["Clave maestra del molde: 512 bits"]
+    APP["app_master.key aleatoria, 32 B"] --> ARGON_INPUT["ShakeArgon: SHAKE256 genera 1024 B de secreto + 64 B de salt"]
+    ARGON_INPUT --> ARGON["Argon2id: 128 MiB, 2 iteraciones"]
+    ARGON --> GLOBAL["Llave global local, 512 bits; se guarda una vez"]
+    GLOBAL --> KDF["SHAKE256(pass del molde + llave global + salt público)"]
+    P["Pass del molde"] --> KDF
+    S["Salt público de 64 B"] --> KDF
+    KDF --> KM["Maestra del molde: 512 bits"]
     KM --> MF["Manifiesto y footer, con dominios SHAKE separados"]
     KM --> HKDF["HKDF-SHA256 por archivo: molde + nombre + salt público"]
     HKDF --> KF["Clave de archivo: 32 B"]
@@ -21,36 +24,71 @@ flowchart TD
     MF --> MLD
 ```
 
-La clave local de la app es un secreto aleatorio de 32 bytes guardado en el
-directorio privado de la aplicación. Por eso, la misma pass en otra instalación
-no produce la misma clave maestra si no se conserva también esa clave local.
-La derivación se ejecuta en un isolate.
+La llave global se deriva una sola vez por instalación usando Argon2id y se
+guarda en el directorio privado de la app. Cada molde combina esa llave global
+con la pass del molde y su salt mediante SHAKE256. Argon2id no se ejecuta al
+cifrar o abrir cada molde.
 
-## Derivación de claves
+## Cómo se generan y conectan las llaves
 
-1. Se codifican la pass y la clave local de la app en UTF-8. La clave local se
-   pasa como `palabraClave` en Base64 URL-safe.
-2. SHAKE256 recibe el dominio `shake-argon-v1\0`, ambos valores precedidos por
-   su longitud de 32 bits big-endian, y produce 1088 bytes.
-3. Los primeros 1024 bytes son el secreto de entrada de Argon2id; los 64 bytes
+Hay tres pasos distintos. El primero crea la llave global; los dos siguientes
+se hacen para cada molde y archivo.
+
+### 1. Llave global de la app: SHAKE256 y Argon2id, una vez
+
+`ShakeArgon.deriveKey` acepta una passphrase, una palabra clave y un tamaño de
+salida entre 512 y 8192 bits. En la app, `ClavesApp` lo llama una vez al crear
+la llave global:
+
+1. `app_master.key` aporta 32 bytes aleatorios locales. Se codifican en
+   Base64 URL-safe para usarlos como passphrase. La palabra clave fija es
+   `mediablock-global-mold-key-v1`; la salida es de 512 bits.
+2. SHAKE256 recibe el dominio `shake-argon-v1\0`, los dos textos UTF-8 con
+   longitudes de 32 bits big-endian y produce 1088 bytes.
+3. Los primeros 1024 bytes son la entrada secreta de Argon2id; los 64 bytes
    restantes son su salt interno.
-4. Argon2id usa paralelismo 1, 128 MiB, 2 iteraciones y entrega 512 bits para
-   la clave maestra del molde.
-5. Para cada archivo se deriva una clave de 32 bytes con HKDF-SHA256:
+4. Argon2id usa paralelismo 1, 128 MiB y 2 iteraciones. Produce 64 bytes, que
+   se guardan como `global_mold.key` en el directorio privado de la app.
+
+La clase también permite que otros llamadores proporcionen su propia passphrase
+y palabra clave; el flujo de los moldes usa la llave global local guardada por
+`ClavesApp`. Si se pierde `global_mold.key`, la llave no puede recuperarse; si
+también se perdió `app_master.key`, tampoco se puede volver a derivar.
+
+### 2. Maestra de cada molde: SHAKE256, no Argon2id
+
+Al crear o abrir un molde, se combinan la pass del molde, los 64 bytes de la
+llave global y el salt público de 64 bytes de su cabecera. SHAKE256 recibe:
+
+```text
+"mediablock-master-v2\0"
+|| uint32_be(longitud(pass UTF-8)) || pass UTF-8
+|| uint32_be(longitud(llave global)) || llave global
+|| uint32_be(longitud(salt)) || salt
+```
+
+La salida es una llave maestra de 64 bytes. Esta operación es rápida y
+determinista; Argon2id no se repite por molde. La maestra se usa para cifrar el
+manifiesto y el footer, y como entrada del siguiente paso.
+
+### 3. Llave por archivo: HKDF-SHA256
+
+Para cada archivo se deriva una llave de 32 bytes:
 
    ```text
    salt = salt público del MLDX
-   info = "mediablock-file-v3\0" + nombreMolde + "\0" + nombreArchivo
+   info = "mediablock-file-v2\0" + nombreMolde + "\0" + nombreArchivo
    ```
 
-Las previas usan una subclave derivada así:
+Las previas usan una subclave HMAC-SHA256 de esa llave de archivo y su nombre
+de entrada:
 
 ```text
 HMAC-SHA256(claveArchivo, UTF8("mediablock-entry|" + nombrePrevia))
 ```
 
-Después cada una se cifra con su propio índice de archivo. Este HMAC se usa
-para derivar una subclave, no como autenticador del ciphertext.
+Cada archivo y previa se cifra con su propio índice. Este HMAC deriva una
+subclave; no autentica el ciphertext.
 
 ## Qué significa SHAKE256 en este formato
 
@@ -86,6 +124,36 @@ descifrar: 0xdd XOR 0x9c = 0x41
 En un archivo real, el flujo es diferente para cada combinación de clave,
 salt, `fileIndex` y `chunkIndex`. No se guarda ni se transmite el flujo SHAKE.
 
+## Cabecera, archivos y manifiesto: cómo el molde enumera su contenido
+
+La cabecera no contiene los nombres de los archivos. Solo identifica el formato
+y entrega el salt público. La lista de contenido está en un manifiesto JSON
+cifrado al final del `.mld`; por eso se necesita la llave global y la pass del
+molde para leerla.
+
+Al crear el molde, la app ordena las rutas relativas de los archivos. Por cada
+archivo anexa sus bytes cifrados y registra una entrada en el manifiesto. El
+`index` es secuencial desde cero y sigue el orden físico de las entradas;
+`offset` apunta al comienzo absoluto de sus datos dentro del `.mld`; `length`
+es el tamaño claro del archivo. Las previas también son entradas separadas
+(nombres `.prev/...`) con su propio índice, rango y hash.
+
+El manifiesto contiene, para cada entrada:
+
+| Campo | Qué representa |
+|---|---|
+| `index` | Índice secuencial usado para separar los flujos SHAKE |
+| `name` | Ruta relativa del archivo o nombre de la previa |
+| `offset` | Byte absoluto donde empiezan sus datos cifrados |
+| `length` | Tamaño del contenido claro; no incluye cabecera |
+| `sha256` | SHA-256 del contenido claro |
+| `format`, `modified`, `tags` | Metadatos de interfaz |
+
+El `.mld` es la copia autocontenida cifrada de esa lista. Además, la aplicación
+guarda filas de archivos en `m_<molde>.db` para mostrar y buscar contenido en la
+interfaz. Al leer un archivo, compara el `offset` y `length` de la fila SQL con
+los del manifiesto; si no coinciden, rechaza el rango.
+
 ## Disposición de bytes
 
 Todos los offsets son absolutos desde el comienzo del `.mld`. El bloque de
@@ -94,7 +162,7 @@ datos empieza en el byte 69.
 | Offset | Tamaño | Contenido |
 |---|---:|---|
 | 0 | 4 B | Magic ASCII `MLDX` |
-| 4 | 1 B | Versión `1` |
+| 4 | 1 B | Versión `2` |
 | 5 | 64 B | Salt público aleatorio |
 | 69 | Variable | Bloques cifrados de archivos y previas, concatenados |
 | `manifestStart` | Variable | Manifiesto JSON cifrado con XOR/SHAKE256 |
@@ -104,11 +172,11 @@ No hay bytes de overhead por bloque (`Duro.overhead == 0`). El tamaño de bloque
 actual es 64 KiB. La longitud del manifiesto, antes de cifrarse, se representa
 como un entero sin signo de 64 bits big-endian.
 
-El manifiesto descifrado tiene esta forma:
+El manifiesto descifrado tiene esta forma (los hashes son ilustrativos):
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "count": 1,
   "files": [
     {
@@ -179,16 +247,16 @@ HTTP Range.
 ```mermaid
 flowchart TD
     IN[".mld local o lector remoto de rangos"] --> HDR["Leer MLDX, versión y salt"]
-    PASS["Pass + clave local de la app"] --> MASTER["Recalcular clave maestra"]
+    PASS["Pass del molde + llave global local"] --> MASTER["Recalcular maestra con SHAKE256"]
     HDR --> FOOT["Leer últimos 8 B"]
     MASTER --> FOOT
     FOOT --> LEN["Descifrar longitud y ubicar manifiesto"]
     LEN --> MAN["Leer y descifrar manifiesto"]
     MASTER --> MAN
-    MAN --> VALID["Validar JSON, cantidad, índices y rangos"]
+    MAN --> VALID["Validar JSON, cantidad, índices, rangos y salt"]
     VALID --> FIND["Buscar archivo, offset, length e índice"]
     FIND --> RANGE["Leer solo los bloques que cubren el rango solicitado"]
-    MASTER --> FILEKEY["Derivar clave del archivo"]
+    MASTER --> FILEKEY["HKDF-SHA256: derivar clave del archivo"]
     FILEKEY --> XOR["Generar el mismo flujo SHAKE y aplicar XOR"]
     RANGE --> XOR
     XOR --> CLEAR["Entregar bytes claros del rango"]
@@ -197,12 +265,20 @@ flowchart TD
     FULL -- No --> PARTIAL["No se verifica el hash completo"]
 ```
 
-El descifrado vuelve a aplicar XOR con los mismos valores: XOR es su propia
-inversa. Para una petición parcial se calculan los índices de bloque, se leen
-los bytes correspondientes desde el `.mld` local o la fuente remota y se
-recupera solo el tramo pedido. Si se descifra el archivo completo, se compara
-su SHA-256 con el valor del manifiesto; si no coincide, se informa el error y
-se purga la caché de ese archivo.
+Para recuperar el manifiesto, el lector lee el footer de 8 bytes al final del
+archivo. Con la maestra y el salt deshace el XOR del footer y obtiene el largo
+cifrado del manifiesto. Resta ese largo y los 8 bytes del footer al tamaño
+total para encontrar `manifestStart`; lee y descifra el JSON, y valida versión,
+cantidad, índices consecutivos y rangos dentro de la zona de datos.
+
+Luego busca por `name`, toma `index`, `offset`, `length` y `sha256`, y coteja
+`offset`/`length` con la fila SQL. Para la petición `[desde, hasta)`, calcula
+los bloques desde `desde ~/ 64 KiB` hasta `(hasta - 1) ~/ 64 KiB`, lee solo esos
+bytes desde el `.mld` local o mediante HTTP Range, y reconstruye SHAKE256 con
+la llave de archivo, el salt, `index` y el número de bloque. XOR recupera el
+tramo claro. El hash del manifiesto se compara con el SHA-256 del contenido
+cuando se leyó el archivo completo; un rango parcial no permite comprobar el
+hash del archivo entero.
 
 ## Hashes, índice y límites de seguridad
 
@@ -215,17 +291,27 @@ se purga la caché de ese archivo.
 - XOR con un flujo SHAKE no es cifrado autenticado. No hay tag/MAC por bloque.
   El hash del manifiesto permite detectar cambios cuando se valida el archivo
   completo, pero no autentica rangos parciales ni reemplaza un AEAD.
-- El salt no es secreto. Cambiarlo cambia las claves/flujos derivados y hace
-  que el manifiesto y los datos existentes no puedan descifrarse correctamente.
+- El salt no es secreto. Cambiarlo cambia la maestra y los flujos derivados;
+  no se puede descifrar correctamente el manifiesto o los datos con otro salt.
 
-## Estado actual de los índices
+## Índice SQL y hash del molde
 
-El índice global registra el pass del molde y `hash_mld`, junto con otros
-metadatos de sincronización. Además, el código actual mantiene un
-`m_<molde>.db` con metadatos del molde y filas de archivos para la interfaz;
-parte de esos rangos y nombres también aparece en el manifiesto MLDX. Por tanto,
-la migración a un `.db` que contenga exclusivamente pass y hash todavía no está
+El índice global registra el pass del molde, el salt, el tamaño y
+`hash_mld` (SHA-256 del `.mld` completo), junto con metadatos de sincronización.
+El `hash_mld` sirve para identificar/verificar el archivo contenedor; no
+sustituye los SHA-256 de contenido del manifiesto. El código también mantiene
+`m_<molde>.db` con filas de archivos y rangos para la interfaz. Por tanto, la
+migración a un `.db` que contenga exclusivamente pass y hash todavía no está
 hecha.
+
+## Prueba de integración en GitHub Actions
+
+`test/shake_xor_molde_test.dart` crea un `.mld` temporal con `uno.txt` y
+`dos.txt` usando las mismas derivaciones y rutinas de cifrado del formato.
+Después abre el manifiesto desde el footer, comprueba los nombres, índices,
+offsets, tamaños y SHA-256, descifra ambos rangos y vuelve a comparar el
+contenido y sus hashes. El workflow `test-shake-argon` ejecuta esta prueba al
+modificarse el test o el código MLDX.
 
 ## Implementación
 
@@ -235,5 +321,5 @@ hecha.
   `lib/modo_sql/media_server/duro.dart`
 - Creación y lectura de rangos:
   `lib/modo_sql/tool/create_molde_sql.dart`
-- SHAKE256 + Argon2id:
+- Generación de llave global SHAKE256 + Argon2id:
   `lib/services/shake_argon.dart`

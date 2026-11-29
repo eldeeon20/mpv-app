@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../services/app_db.dart';
+import '../../services/shake_argon.dart';
 
 /// Claves recordadas de la APP (no del molde): una SQL local privada
 /// (soporte, NO Download) con la clave de cada molde cifrada (AES-GCM)
@@ -37,20 +38,37 @@ class ClavesApp {
       return Uint8List.fromList(bytes);
     }
     final r = Random.secure();
-    final k = Uint8List.fromList(
-        List<int>.generate(32, (_) => r.nextInt(256)));
+    final k = Uint8List.fromList(List<int>.generate(32, (_) => r.nextInt(256)));
     await f.writeAsBytes(k, flush: true);
     return k;
   }
 
-  /// Llave global local usada junto con la pass para derivar llaves de molde.
-  Future<Uint8List> llaveGlobalMolde() async =>
-      Uint8List.fromList(await _maestra());
+  /// Argon2id deriva una llave global una vez por instalación; se conserva
+  /// para que las llaves de los moldes no dependan de una derivación costosa
+  /// por cada molde.
+  Future<Uint8List> llaveGlobalMolde() async {
+    final dir = await getApplicationSupportDirectory();
+    final file = File('${dir.path}/global_mold.key');
+    if (await file.exists()) {
+      final bytes = await file.readAsBytes();
+      if (bytes.length != 64) {
+        throw StateError('La llave global local está dañada');
+      }
+      return Uint8List.fromList(bytes);
+    }
+
+    final derived = await ShakeArgon.deriveKey(
+      passphrase: base64UrlEncode(await _maestra()),
+      palabraClave: 'mediablock-global-mold-key-v1',
+      bits: 512,
+    );
+    await file.writeAsBytes(derived, flush: true);
+    return derived;
+  }
 
   static Uint8List _nonceAzar() {
     final r = Random.secure();
-    return Uint8List.fromList(
-        List<int>.generate(12, (_) => r.nextInt(256)));
+    return Uint8List.fromList(List<int>.generate(12, (_) => r.nextInt(256)));
   }
 
   /// Guarda (o pisa) la clave recordada de un molde.
@@ -116,8 +134,7 @@ class ClavesApp {
     try {
       final db = await _abrir();
       try {
-        db.execute(
-            'DELETE FROM recuerdo_claves WHERE molde = ?;', [molde]);
+        db.execute('DELETE FROM recuerdo_claves WHERE molde = ?;', [molde]);
       } finally {
         db.dispose();
       }

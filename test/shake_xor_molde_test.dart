@@ -1,10 +1,17 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
+import 'package:pr_app/modo_sql/app/claves_app.dart';
+import 'package:pr_app/modo_sql/media_server/claves_molde_v3.dart';
 import 'package:pr_app/modo_sql/media_server/shake_xor_molde.dart';
+import 'package:pr_app/modo_sql/tool/create_molde_sql.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('stores the file directory and hashes in the encrypted mold manifest',
       () async {
     final directory = await Directory.systemTemp.createTemp('mldx_manifest_');
@@ -25,8 +32,7 @@ void main() {
         'format': 'bin',
       },
     ];
-    final manifest =
-        ShakeXorMolde.codificarManifiesto(records);
+    final manifest = ShakeXorMolde.codificarManifiesto(records);
     final encrypted = ShakeXorMolde.xorManifest(
       key: key,
       salt: salt,
@@ -47,10 +53,106 @@ void main() {
       ...footer,
     ]);
 
-    expect(await ShakeXorMolde.leerManifiestoArchivo(
-      path: mold.path,
-      key: key,
-    ), records);
+    expect(
+        await ShakeXorMolde.leerManifiestoArchivo(
+          path: mold.path,
+          key: key,
+        ),
+        records);
+  });
+
+  test('builds a two-file MLDX, reads its index and round-trips both TXT files',
+      () async {
+    final root = await Directory.systemTemp.createTemp('mldx_roundtrip_');
+    final support = Directory('${root.path}/support');
+    final sourcesDir = Directory('${root.path}/sources');
+    await support.create();
+    await sourcesDir.create();
+    addTearDown(() => root.delete(recursive: true));
+
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getApplicationSupportDirectory') {
+        return support.path;
+      }
+      throw MissingPluginException(
+          'Unexpected path_provider call: ${call.method}');
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    const moldName = 'roundtrip';
+    const moldPassword = 'pass de prueba';
+    final expected = <String, List<int>>{
+      'uno.txt': utf8.encode('primer archivo de prueba\n'),
+      'dos.txt': utf8.encode('segundo archivo con contenido diferente\n'),
+    };
+    for (final entry in expected.entries) {
+      await File('${sourcesDir.path}/${entry.key}').writeAsBytes(entry.value);
+    }
+
+    expect(
+      await CreateMoldeSql.crear(
+        nombre: moldName,
+        origenDir: sourcesDir.path,
+        clave: moldPassword,
+        cifrado: ClavesMoldeV3.marker,
+      ),
+      2,
+    );
+
+    final info = await CreateMoldeSql.moldeInfo(
+      claveSql: moldPassword,
+      molde: moldName,
+    );
+    expect(info, isNotNull);
+    final moldInfo = info!;
+    final rows = await CreateMoldeSql.filasDe(
+      claveSql: moldPassword,
+      molde: moldName,
+    );
+    expect(rows, hasLength(2));
+
+    final globalKey = await ClavesApp().llaveGlobalMolde();
+    final master = await ClavesMoldeV3.derivarMaestra(
+      clave: moldPassword,
+      llaveGlobal: globalKey,
+      salHex: moldInfo.sal,
+    );
+    final index = await ShakeXorMolde.leerManifiestoArchivo(
+      path: moldInfo.ruta,
+      key: master,
+      expectedSalt: ShakeXorMolde.salDesdeHex(moldInfo.sal),
+    );
+    expect(index, hasLength(2));
+    for (var i = 0; i < index.length; i++) {
+      final entry = index[i];
+      final name = entry['name']! as String;
+      final clear = expected[name]!;
+      final row = rows.singleWhere((item) => item.nombre == name);
+      expect(entry['index'], i);
+      expect(entry['name'], name);
+      expect(entry['offset'], row.inicio);
+      expect(entry['length'], clear.length);
+      expect(entry['sha256'], await ShakeXorMolde.sha256Bytes(clear));
+      final decrypted = await CreateMoldeSql.pedirRango(
+        claveSql: moldPassword,
+        molde: moldName,
+        nombre: name,
+        desde: 0,
+        hasta: clear.length,
+        info: moldInfo,
+        filas: rows,
+      );
+      expect(decrypted, clear);
+      expect(
+        await ShakeXorMolde.sha256Bytes(decrypted),
+        entry['sha256'],
+      );
+    }
   });
 
   test('a different salt produces a different XOR stream', () {

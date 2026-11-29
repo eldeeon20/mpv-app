@@ -11,12 +11,12 @@ import 'package:pointycastle/digests/shake.dart';
 class ShakeXorMolde {
   ShakeXorMolde._();
 
-  static const marker = 'shake256-xor-v1';
+  static const marker = 'shake256-xor-v2';
   static const saltLength = 64;
   static const headerLength = 4 + 1 + saltLength;
   static const footerLength = 8;
   static const magic = [0x4d, 0x4c, 0x44, 0x58]; // MLDX
-  static const version = 1;
+  static const version = 2;
 
   static Uint8List nuevaSal() {
     final random = Random.secure();
@@ -38,7 +38,8 @@ class ShakeXorMolde {
 
   static Uint8List crearCabecera(Uint8List salt) {
     if (salt.length != saltLength) {
-      throw ArgumentError.value(salt.length, 'salt', 'debe tener $saltLength bytes');
+      throw ArgumentError.value(
+          salt.length, 'salt', 'debe tener $saltLength bytes');
     }
     return Uint8List.fromList([...magic, version, ...salt]);
   }
@@ -96,7 +97,8 @@ class ShakeXorMolde {
   }) {
     _validarKeySalt(key, salt);
     if (input.length != footerLength) {
-      throw ArgumentError.value(input.length, 'input', 'debe medir $footerLength bytes');
+      throw ArgumentError.value(
+          input.length, 'input', 'debe medir $footerLength bytes');
     }
     final seed = _seed(
       key: key,
@@ -142,31 +144,29 @@ class ShakeXorMolde {
         value['files'] is! List) {
       throw FormatException('Manifiesto MLDX inválido');
     }
-    final files = (value['files'] as List)
-        .map((entry) {
-          if (entry is! Map<String, dynamic>) {
-            throw FormatException('Entrada de archivo MLDX inválida');
-          }
-          final index = entry['index'];
-          final name = entry['name'];
-          final offset = entry['offset'];
-          final length = entry['length'];
-          final hash = entry['sha256'];
-          if (index is! int ||
-              name is! String ||
-              name.isEmpty ||
-              offset is! int ||
-              length is! int ||
-              index < 0 ||
-              offset < headerLength ||
-              length < 0 ||
-              hash is! String ||
-              !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
-            throw FormatException('Rango o hash MLDX inválido');
-          }
-          return Map<String, Object?>.from(entry);
-        })
-        .toList(growable: false);
+    final files = (value['files'] as List).map((entry) {
+      if (entry is! Map<String, dynamic>) {
+        throw FormatException('Entrada de archivo MLDX inválida');
+      }
+      final index = entry['index'];
+      final name = entry['name'];
+      final offset = entry['offset'];
+      final length = entry['length'];
+      final hash = entry['sha256'];
+      if (index is! int ||
+          name is! String ||
+          name.isEmpty ||
+          offset is! int ||
+          length is! int ||
+          index < 0 ||
+          offset < headerLength ||
+          length < 0 ||
+          hash is! String ||
+          !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
+        throw FormatException('Rango o hash MLDX inválido');
+      }
+      return Map<String, Object?>.from(entry);
+    }).toList(growable: false);
     if (value['count'] != files.length) {
       throw FormatException('Cantidad de archivos MLDX no coincide');
     }
@@ -273,7 +273,9 @@ class ShakeXorMolde {
       }
       final output = Uint8List(32);
       digest.doFinal(output, 0);
-      return output.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+      return output
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+          .join();
     } finally {
       file.closeSync();
     }

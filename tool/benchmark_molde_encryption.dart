@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -81,6 +82,7 @@ Future<Stopwatch> _encryptMode({
   final master = mode == 'v3'
       ? await ClavesMoldeV3.derivarMaestra(
           clave: 'benchmark-only password',
+          llaveGlobal: Uint8List.fromList(List<int>.generate(64, (i) => i)),
           salHex: salt,
         )
       : null;

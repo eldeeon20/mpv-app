@@ -5,13 +5,22 @@ import 'package:pr_app/modo_sql/media_server/claves_molde_v3.dart';
 import 'package:pr_app/modo_sql/media_server/duro.dart';
 
 void main() {
-  test('v3 derives stable, distinct per-file keys and salts the XOR stream',
+  test('v2 derives stable, distinct per-file keys and salts the XOR stream',
       () async {
     final salt = Duro.nuevaSal();
+    final globalKey = Uint8List.fromList(List<int>.generate(64, (i) => i));
     final master = await ClavesMoldeV3.derivarMaestra(
       clave: 'una clave de prueba suficientemente larga',
+      llaveGlobal: globalKey,
       salHex: salt,
     );
+    final otherMaster = await ClavesMoldeV3.derivarMaestra(
+      clave: 'una clave de prueba suficientemente larga',
+      llaveGlobal: Uint8List.fromList(List<int>.generate(64, (i) => i + 1)),
+      salHex: salt,
+    );
+    expect(master, hasLength(64));
+    expect(otherMaster, isNot(master));
     final first = await ClavesMoldeV3.derivarArchivo(
       claveMaestra: master,
       molde: 'molde',

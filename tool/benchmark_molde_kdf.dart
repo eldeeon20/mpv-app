@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:pr_app/modo_sql/media_server/claves_molde_v3.dart';
 import 'package:pr_app/modo_sql/media_server/duro.dart';
@@ -13,6 +14,7 @@ Future<void> main(List<String> args) async {
   final password = 'benchmark-only password';
   const mold = 'benchmark';
   final salt = Duro.nuevaSal();
+  final globalKey = Uint8List.fromList(List<int>.generate(64, (i) => i));
   var checksum = 0;
 
   final startedV2 = DateTime.now();
@@ -32,6 +34,7 @@ Future<void> main(List<String> args) async {
   final timerV3 = Stopwatch()..start();
   final master = await ClavesMoldeV3.derivarMaestra(
     clave: password,
+    llaveGlobal: globalKey,
     salHex: salt,
   );
   for (var i = 0; i < fileCount; i++) {

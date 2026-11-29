@@ -47,7 +47,7 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get
 
-      - name: Test SHAKE256 mold encryption
+      - name: Test MLDX creation, index, hashes and round-trip
         run: |
           flutter test test/shake_argon_test.dart
           flutter test test/shake_xor_molde_test.dart

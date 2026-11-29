@@ -12,7 +12,6 @@ import '../media_server/claves_molde_v3.dart';
 import '../media_server/media_server.dart';
 import '../media_server/shake_xor_molde.dart';
 import '../preview_molde.dart';
-import '../../services/shake_argon.dart';
 
 /// HERRAMIENTA (una vez): crea `.mld` + índice en TU sql.
 /// Clave ÚNICA: abre tu SQL y deriva el molde.
@@ -57,12 +56,15 @@ class CreateMoldeSql {
 
   static String _k(String claveSql, String molde) => '$claveSql\x00$molde';
 
-  static Future<Uint8List> _derivarMaestraMolde(String pass) async {
+  static Future<Uint8List> _derivarMaestraMolde(
+    String pass,
+    String salHex,
+  ) async {
     final appKey = await ClavesApp().llaveGlobalMolde();
-    return ShakeArgon.deriveKey(
-      passphrase: pass,
-      palabraClave: base64UrlEncode(appKey),
-      bits: 512,
+    return ClavesMoldeV3.derivarMaestra(
+      clave: pass,
+      llaveGlobal: appKey,
+      salHex: salHex,
     );
   }
 
@@ -92,7 +94,7 @@ class CreateMoldeSql {
       final masterKey = '${_k(claveSql, molde)}\x00$salHex';
       var master = _memoClavesMaestrasV3[masterKey];
       if (master == null) {
-        master = await _derivarMaestraMolde(claveSql);
+        master = await _derivarMaestraMolde(claveSql, salHex);
         if (_memoClavesMaestrasV3.length >= 16) {
           _memoClavesMaestrasV3.clear();
         }
@@ -125,7 +127,7 @@ class CreateMoldeSql {
     final cached = _memoManifiestos[memoKey];
     if (cached != null) return cached;
 
-    final master = await _derivarMaestraMolde(claveSql);
+    final master = await _derivarMaestraMolde(claveSql, info.sal);
     late final List<Map<String, Object?>> files;
     if (!info.ruta.startsWith('hf://') && await File(info.ruta).exists()) {
       files = await ShakeXorMolde.leerManifiestoArchivo(
@@ -135,8 +137,9 @@ class CreateMoldeSql {
       );
     } else {
       final readRange = remoto;
-      if (readRange == null || info.total < ShakeXorMolde.headerLength +
-          ShakeXorMolde.footerLength) {
+      if (readRange == null ||
+          info.total <
+              ShakeXorMolde.headerLength + ShakeXorMolde.footerLength) {
         throw StateError('mediablock: no se puede leer el manifiesto MLDX');
       }
       final footer = await readRange(
@@ -155,8 +158,7 @@ class CreateMoldeSql {
       );
       final manifestStart =
           info.total - ShakeXorMolde.footerLength - manifestLength;
-      if (manifestLength <= 0 ||
-          manifestStart < ShakeXorMolde.headerLength) {
+      if (manifestLength <= 0 || manifestStart < ShakeXorMolde.headerLength) {
         throw FormatException('Rango de manifiesto MLDX inválido');
       }
       final encrypted = await readRange(
@@ -367,7 +369,7 @@ class CreateMoldeSql {
     final reloj = Stopwatch()..start();
     log?.call('⏱ inicio ${iniciado.toIso8601String()} · cifrado $cifrado');
     final claveMaestraV3 = cifrado == ClavesMoldeV3.marker
-        ? await _derivarMaestraMolde(clave)
+        ? await _derivarMaestraMolde(clave, sal)
         : null;
     if (claveMaestraV3 != null) {
       if (_memoClavesMaestrasV3.length >= 16) {
@@ -980,7 +982,8 @@ class CreateMoldeSql {
       if (manifestEntry != null &&
           manifestEntry['sha256'] !=
               await ShakeXorMolde.sha256Bytes(Uint8List(0))) {
-        throw StateError('mediablock: hash SHA-256 no coincide para "$archivo"');
+        throw StateError(
+            'mediablock: hash SHA-256 no coincide para "$archivo"');
       }
       return Uint8List(0);
     }
