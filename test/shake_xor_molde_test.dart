@@ -420,4 +420,30 @@ void main() {
       joined.sublist(chunkSize, chunkSize * 2),
     );
   });
+
+  test('does not repeat any of sixteen consecutive SHAKE output blocks', () {
+    const chunkSize = 64 * 1024;
+    const fileIndex = 7;
+    final key = Uint8List.fromList(List<int>.generate(64, (index) => index));
+    final salt = ShakeXorMolde.nuevaSal();
+    final stream = ShakeXorMolde.iniciarFlujoArchivo(
+      key: key,
+      salt: salt,
+      fileIndex: fileIndex,
+      passphrase: 'pass molde',
+    );
+    final outputBlocks = <String>{};
+    for (var index = 0; index < 16; index++) {
+      final output = stream.xorNext(
+        Uint8List(chunkSize),
+        chunkIndex: index,
+      );
+      expect(
+        outputBlocks.add(base64Encode(output)),
+        isTrue,
+        reason: 'SHAKE output block $index repeats a previous block',
+      );
+    }
+    expect(outputBlocks, hasLength(16));
+  });
 }
