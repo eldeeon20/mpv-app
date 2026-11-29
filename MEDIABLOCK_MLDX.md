@@ -8,83 +8,30 @@ guardan en el `.mld`.
 
 ```mermaid
 flowchart TD
-    APP["app_master.key aleatoria, 32 B"] --> ARGON_INPUT["SHAKE256: 1024 B de secreto + 64 B de salt Argon determinístico"]
-    ARGON_INPUT --> ARGON["Argon2id: 128 MiB, 2 iteraciones; N bits"]
-    ARGON --> GLOBAL["Anillo, N bits; se guarda una vez"]
-    GLOBAL --> KDF["SHAKE256(anillo + pass del molde + salt público)"]
-    P["Pass del molde"] --> KDF
-    S["Salt público de 64 B"] --> KDF
-    KDF --> KM["Llave del molde: N bits"]
-    KM --> MF["Manifiesto y footer, con dominios SHAKE separados"]
-    KM --> HKDF["HKDF-SHA256 por archivo: molde + nombre + salt público"]
-    HKDF --> KF["Clave de archivo: 32 B"]
-    KF --> XOR["SHAKE256(llave de archivo + pass del molde), flujo continuo"]
-    XOR --> C["XOR con bytes del archivo"]
-    C --> MLD["Bloques cifrados + manifiesto cifrado + footer"]
-    MF --> MLD
+    APP["app_master.key"] --> ARGON["SHAKE256 + Argon2id"]
+    ARGON --> KEY["Llave global (anillo), N bits"]
+    P["Pass del molde"]
+    S["Salt público de 64 B, en claro"]
+    KEY --> SHAKE["SHAKE256: llave global + pass + salt público"]
+    S --> SHAKE
+    P --> SHAKE
+    SHAKE --> DATA["Cifrar datos de archivos y previas"]
+    SHAKE --> INFO["Cifrar manifiesto: nombres, hashes y rangos"]
+    DATA --> MLD["MLDX: salt público + datos y manifiesto cifrados"]
+    INFO --> MLD
 ```
 
-El anillo se deriva una sola vez por instalación usando Argon2id y se guarda
-como `global_mold.key` en el directorio privado de la app. Cada molde combina
-el anillo compartido con su pass y su salt público mediante SHAKE256. Argon2id
-no se ejecuta al crear moldes ni al cifrar archivos.
+El salt aleatorio de 64 bytes se guarda en claro en la cabecera. La llave
+global, la pass propia de cada molde y el salt público de ese molde alimentan
+SHAKE256 para cifrar sus datos, previas y el manifiesto con nombres, hashes y
+rangos. La contraseña SQL no forma parte de este cifrado.
 
-## Cómo se generan y conectan las llaves
-
-Hay cuatro componentes: el anillo común, la llave de cada molde, la llave de
-cada archivo y el flujo de cifrado.
-
-### 1. Llave global de la app: SHAKE256 y Argon2id, una vez
-
-El anillo se deriva una sola vez. `app_master.key` es el material binario
-estable que alimenta su SHAKE inicial; no es la contraseña SQL ni la pass de
-ningún molde. El parámetro `bits` permite elegir `N` entre 512 y 8192:
-
-1. SHAKE256 recibe el dominio `shake-argon-app-global-v1\0`, `N` y los 32
-   bytes de `app_master.key`, con longitudes de 32 bits big-endian. Produce
-   1088 bytes.
-2. Los primeros 1024 bytes son el secreto de Argon2id; los 64 bytes siguientes
-   son su salt determinístico, también producido por SHAKE256.
-3. Argon2id usa paralelismo 1, 128 MiB y 2 iteraciones. Produce `N/8` bytes:
-   el anillo compartido, guardado en `global_mold.key`.
-
-La contraseña SQL se usa solamente para ChaCha20 del `.db`. No participa en
-la derivación del anillo ni en la llave del molde.
-
-### 2. Llave de cada molde: SHAKE256, no Argon2id
-
-Cada molde usa su propia pass y su salt público de 64 bytes. El anillo es el
-mismo para todos. SHAKE256 recibe:
-
-```text
-"mediablock-master-v3\0"
-|| uint32_be(longitud(anillo)) || anillo
-|| uint32_be(longitud(pass UTF-8)) || pass UTF-8
-|| uint32_be(longitud(salt)) || salt
-```
-
-La salida mide `N/8` bytes y es la llave del molde. Es determinista; Argon2id
-no se repite por molde. La llave protege el manifiesto y el footer, y alimenta
-la derivación de la llave de cada archivo.
-
-### 3. Llave por archivo: HKDF-SHA256
-
-Para cada archivo se deriva una llave de 32 bytes:
-
-   ```text
-   salt = salt público del MLDX
-   info = "mediablock-file-v3\0" + nombreMolde + "\0" + nombreArchivo
-   ```
-
-Las previas usan una subclave HMAC-SHA256 de esa llave de archivo y su nombre
-de entrada:
-
-```text
-HMAC-SHA256(claveArchivo, UTF8("mediablock-entry|" + nombrePrevia))
-```
-
-Cada archivo y previa se cifra con su propio índice. Este HMAC deriva una
-subclave; no autentica el ciphertext.
+La llave global, también llamada anillo, se deriva una vez por instalación con
+SHAKE256 y Argon2id.
+`app_master.key` es el material binario estable de entrada; el anillo de `N`
+bits se guarda en `global_mold.key`. SHAKE256 produce 1024 bytes de secreto y
+64 bytes de salt determinístico para Argon2id; Argon2id usa 128 MiB, 2
+iteraciones y paralelismo 1. `N` se elige entre 512 y 8192 bits.
 
 ## Qué significa SHAKE256 en este formato
 
@@ -96,7 +43,7 @@ continuos para cada llamada de salida, conservando el mismo estado XOF.
 
 ```mermaid
 flowchart LR
-    SEED["Semilla binaria: dominio + clave + pass + salt + índices"] --> ABS["Absorber y aplicar padding SHAKE"]
+    SEED["Semilla binaria: dominio + pass + salt + índices"] --> ABS["Absorber y aplicar padding SHAKE"]
     ABS --> STATE["Keccak-f[1600]: estado de 1600 bits"]
     STATE --> SQUEEZE["Squeeze: repetir permutación cuando haga falta"]
     SQUEEZE --> OUT["N bytes de flujo, N = largo del bloque"]
@@ -117,10 +64,10 @@ cifrar:    0x41 XOR 0x9c = 0xdd
 descifrar: 0xdd XOR 0x9c = 0x41
 ```
 
-En un archivo real hay una sola semilla por archivo: clave de archivo, pass del
-molde, salt y `fileIndex`. El flujo no incluye `chunkIndex` en la semilla. Cada
-`chunkIndex` identifica la posición del chunk en el archivo y la llamada
-siguiente consume los bytes siguientes del mismo estado SHAKE.
+En un archivo real hay un flujo por entrada, inicializado con la llave global,
+la pass, el salt y el `fileIndex`. El flujo no incluye `chunkIndex` en la
+semilla. Cada `chunkIndex` identifica la posición del chunk en el archivo y la
+llamada siguiente consume los bytes siguientes del mismo estado SHAKE.
 
 Por ejemplo, un archivo de 1 MiB tiene 16 chunks: el primer `doOutput` entrega
 los bytes 0–65.535 del flujo; el siguiente entrega 65.536–131.071, y así hasta
@@ -129,9 +76,9 @@ el índice 15. No se reinicia SHAKE al cambiar de chunk.
 ## Cabecera, archivos y manifiesto: cómo el molde enumera su contenido
 
 La cabecera no contiene los nombres de los archivos. Solo identifica el formato
-y entrega el salt público. La lista de contenido está en un manifiesto JSON
-cifrado al final del `.mld`; por eso se necesita el anillo compartido, la pass
-del molde y el salt propio del molde para leerla.
+y entrega el salt público sin cifrar. La lista de contenido está en un
+manifiesto JSON cifrado al final del `.mld`; se necesitan la llave global, la
+pass del molde y ese salt público para leerla.
 
 Al crear el molde, la app ordena las rutas relativas de los archivos. Por cada
 archivo anexa sus bytes cifrados y registra una entrada en el manifiesto. El
@@ -205,8 +152,7 @@ bytes cifrados de esa entrada; `length` es el tamaño del contenido claro. Los
 flowchart TD
     SRC["Cada archivo origen"] --> HASH["SHA-256 del archivo claro"]
     SRC --> SPLIT["Leer chunk de archivo: 64 KiB"]
-    SPLIT --> KEY["Derivar clave por archivo"]
-    KEY --> SEED["Inicializar SHAKE una vez: dominio + clave + pass + salt + fileIndex"]
+    SPLIT --> SEED["Inicializar SHAKE: llave global + pass + salt + fileIndex"]
     SEED --> STREAM["Mantener estado; doOutput por cada chunkIndex"]
     SPLIT --> XOR["C = claro XOR flujo"]
     STREAM --> XOR
@@ -218,20 +164,12 @@ flowchart TD
     ENC --> FOOT["Anexar manifiesto cifrado y footer de 8 B"]
 ```
 
-La semilla se crea una sola vez por archivo e incluye la clave de archivo, la
-pass del molde, el salt del molde y el índice del archivo:
-
-```text
-"mldx-file-stream-v3" || 0x00
-|| uint32_be(longitud(clave)) || clave
-|| salt64
-|| uint64_be(fileIndex)
-```
-
-`chunkIndex` no se agrega a la semilla: identifica el chunk actual. El
-cifrador mantiene el mismo objeto SHAKE y hace `doOutput` por cada chunk de
-64 KiB. Así, las llamadas consumen consecutivamente el mismo flujo sin
-reinicializar ni volver a absorber la semilla. El ciphertext de cada tramo es:
+SHAKE256 se inicializa una vez para cada entrada con la llave global, la
+pass, el salt público y el índice de la entrada. `chunkIndex` no se agrega a la semilla:
+identifica el chunk actual. El cifrador mantiene el mismo objeto SHAKE y hace
+`doOutput` por cada chunk de 64 KiB. Así, las llamadas consumen
+consecutivamente el mismo flujo sin reinicializar ni volver a absorber la
+semilla. El ciphertext de cada tramo es:
 
 ```text
 ciphertext = plaintext XOR flujo_SHAKE
@@ -252,17 +190,16 @@ instantáneo a un offset arbitrario.
 ```mermaid
 flowchart TD
     IN[".mld local o lector remoto de rangos"] --> HDR["Leer MLDX, versión y salt"]
-    RING["Anillo compartido + pass del molde + salt del molde"] --> MASTER["Recalcular llave del molde con SHAKE256"]
+    P["Pass + salt público + llave global"] --> SHAKE["SHAKE256"]
     HDR --> FOOT["Leer últimos 8 B"]
-    MASTER --> FOOT
+    SHAKE --> FOOT
     FOOT --> LEN["Descifrar longitud y ubicar manifiesto"]
     LEN --> MAN["Leer y descifrar manifiesto"]
-    MASTER --> MAN
+    SHAKE --> MAN
     MAN --> VALID["Validar JSON, cantidad, índices, rangos y salt"]
     VALID --> FIND["Buscar archivo, offset, length e índice"]
     FIND --> RANGE["Leer chunks de 64 KiB que cubren el rango"]
-    MASTER --> FILEKEY["HKDF-SHA256: derivar clave del archivo"]
-    FILEKEY --> XOR["SHAKE por archivo con pass del molde; avanzar hasta el rango y continuar"]
+    SHAKE --> XOR["Avanzar el flujo SHAKE de llave global + pass + salt + índice hasta el rango"]
     RANGE --> XOR
     XOR --> CLEAR["Entregar bytes claros del rango"]
     CLEAR --> FULL{"¿Se pidió el archivo completo?"}
@@ -271,8 +208,8 @@ flowchart TD
 ```
 
 Para recuperar el manifiesto, el lector lee el footer de 8 bytes al final del
-archivo. Con la llave del molde y el salt deshace el XOR del footer y obtiene el largo
-cifrado del manifiesto. Resta ese largo y los 8 bytes del footer al tamaño
+archivo. Con la llave global, la pass y el salt deshace el XOR del footer y obtiene
+el largo cifrado del manifiesto. Resta ese largo y los 8 bytes del footer al tamaño
 total para encontrar `manifestStart`; lee y descifra el JSON, y valida versión,
 cantidad, índices consecutivos y rangos dentro de la zona de datos.
 
@@ -280,7 +217,7 @@ Luego busca por `name`, toma `index`, `offset`, `length` y `sha256`, y coteja
 `offset`/`length` con la fila SQL. Para la petición `[desde, hasta)`, calcula
 los chunks desde `desde ~/ 64 KiB` hasta `(hasta - 1) ~/ 64 KiB` y lee solo
 esos bytes desde el `.mld` local o mediante HTTP Range. Inicializa SHAKE256
-con la llave de archivo, el salt y `fileIndex`; si el rango empieza después
+con la llave global, la pass, el salt y el `fileIndex`; si el rango empieza después
 del byte cero, consume la salida previa hasta ese offset. Los chunks siguientes
 se extraen del mismo estado, y `chunkIndex` solo indica cuál se procesa. XOR
 recupera el tramo claro. El hash del manifiesto se compara con el SHA-256 del contenido
@@ -298,7 +235,7 @@ hash del archivo entero.
 - XOR con un flujo SHAKE no es cifrado autenticado. No hay tag/MAC por bloque.
   El hash del manifiesto permite detectar cambios cuando se valida el archivo
   completo, pero no autentica rangos parciales ni reemplaza un AEAD.
-- El salt no es secreto. Cambiarlo cambia la llave del molde y los flujos derivados;
+- El salt no es secreto. Cambiarlo cambia los flujos SHAKE;
   no se puede descifrar correctamente el manifiesto o los datos con otro salt.
 
 ## Índice SQL y hash del molde

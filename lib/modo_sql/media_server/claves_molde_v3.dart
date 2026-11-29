@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:cryptography/cryptography.dart';
 import 'package:pointycastle/digests/shake.dart';
 
 /// Derivación de claves para el formato SHAKE256-XOR del molde.
@@ -40,22 +39,31 @@ class ClavesMoldeV3 {
     required String nombre,
     required String salHex,
   }) async {
-    if (claveMaestra.length < 32) {
+    if (claveMaestra.length < 64 || claveMaestra.length > 1024) {
       throw ArgumentError.value(
         claveMaestra.length,
         'claveMaestra',
-        'debe tener al menos 32 bytes',
+        'debe medir entre 64 y 1024 bytes',
       );
     }
-    final derivada = await Hkdf(
-      hmac: Hmac.sha256(),
-      outputLength: 32,
-    ).deriveKey(
-      secretKey: SecretKey(claveMaestra),
-      nonce: _salBytes(salHex),
-      info: utf8.encode('mediablock-file-v3\u0000$molde\u0000$nombre'),
-    );
-    return Uint8List.fromList(await derivada.extractBytes());
+    final moldBytes = utf8.encode(molde);
+    final nameBytes = utf8.encode(nombre);
+    final salt = _salBytes(salHex);
+    final input = BytesBuilder(copy: false)
+      ..add(utf8.encode('mediablock-file-key-v3\u0000'))
+      ..add(_lengthPrefix(claveMaestra.length))
+      ..add(claveMaestra)
+      ..add(_lengthPrefix(salt.length))
+      ..add(salt)
+      ..add(_lengthPrefix(moldBytes.length))
+      ..add(moldBytes)
+      ..add(_lengthPrefix(nameBytes.length))
+      ..add(nameBytes);
+    final seed = input.takeBytes();
+    final key = Uint8List(claveMaestra.length);
+    final shake = SHAKEDigest(256)..update(seed, 0, seed.length);
+    shake.doFinalRange(key, 0, key.length);
+    return key;
   }
 }
 
