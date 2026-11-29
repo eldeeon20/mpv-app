@@ -20,6 +20,35 @@ Laurelia y el resto del árbol viejo.
   `"PRBX" | version | salt16 | nonce12 | ciphertext | tag16`,
   AES-256-GCM + PBKDF2-HMAC-SHA256 (200k iteraciones). Compatible con
   los `.prbx` viejos; incluye modo LOTE v2 (`PRBX(maestro, [LOTE][len][pass][datos])`).
+
+  Detalle del formato v1 (`version = 1`, cabecera de 33 bytes):
+
+  | Offset | Tamaño | Campo |
+  |---|---|---|
+  | 0..3 | 4 | MAGIC `PRBX` (`50 52 42 58`) |
+  | 4 | 1 | versión (`1`) |
+  | 5..20 | 16 | salt aleatorio (entrada del KDF) |
+  | 21..32 | 12 | nonce aleatorio (AES-GCM) |
+  | 33..N-16 | variable | ciphertext |
+  | N-16..N | 16 | tag GCM (128 bits) |
+
+  La clave se deriva con PBKDF2-HMAC-SHA256, 200 000 iteraciones y 256 bits
+  usando el salt del archivo. Salt y nonce se generan con `Random.secure()`:
+  el mismo plano y la misma contraseña producen envelopes distintos. El tag
+  autentica el ciphertext; si la contraseña es incorrecta o los datos fueron
+  alterados, `decrypt` devuelve `null` y `decryptFile` falla con
+  `FormatException`.
+
+  `encryptFile`/`decryptFile` trabajan por bloques de 1 MiB a disco: escriben
+  primero en un temporal `*.prbx-<random>.tmp` junto al destino y solo lo
+  renombran al destino cuando GCM valida el tag. Ante cualquier error se
+  elimina el temporal y el destino queda intacto (escritura atómica).
+
+  **LOTE v2**: dentro del envelope viaja
+  `[LOTE][u32be len][pass][datos]` — marca de 4 bytes, longitud de la pass en
+  big-endian, la contraseña del lote y el contenido, todo cifrado con la
+  contraseña maestra. `decryptLote` devuelve la pass del lote junto al
+  contenido; en v1 (PRBX directo) la pass del lote es vacía.
 - **ToolSec** (`lib/toolsec/`): API de alto nivel sobre PRBX (más el XOR
   legado solo para migrar blobs viejos) + diálogo *Cifrado PRBX* en la home.
 - **app.db** (`lib/services/app_db.dart`): archivo completo cifrado con
