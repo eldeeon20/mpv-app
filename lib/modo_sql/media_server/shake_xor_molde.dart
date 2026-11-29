@@ -11,12 +11,12 @@ import 'package:pointycastle/digests/shake.dart';
 class ShakeXorMolde {
   ShakeXorMolde._();
 
-  static const marker = 'shake256-xor-v2';
+  static const marker = 'shake256-xor-v3';
   static const saltLength = 64;
   static const headerLength = 4 + 1 + saltLength;
   static const footerLength = 8;
   static const magic = [0x4d, 0x4c, 0x44, 0x58]; // MLDX
-  static const version = 2;
+  static const version = 3;
 
   static Uint8List nuevaSal() {
     final random = Random.secure();
@@ -53,25 +53,46 @@ class ShakeXorMolde {
     return Uint8List.fromList(header.sublist(magic.length + 1));
   }
 
-  /// XORs one independently addressable chunk with its SHAKE256 stream.
+  /// Starts one continuous SHAKE256 stream for a file.
+  static ShakeXorFileStream iniciarFlujoArchivo({
+    required Uint8List key,
+    required Uint8List salt,
+    required int fileIndex,
+  }) {
+    _validarKeySalt(key, salt);
+    if (fileIndex < 0) {
+      throw ArgumentError('Índice de archivo MLDX negativo');
+    }
+    final seed = _seed(
+      key: key,
+      salt: salt,
+      domain: 'mldx-file-stream-v3',
+      indexes: [fileIndex],
+    );
+    final digest = SHAKEDigest(256)..update(seed, 0, seed.length);
+    return ShakeXorFileStream._(digest);
+  }
+
+  /// Gets a requested file chunk by advancing its continuous SHAKE stream.
+  /// Sequential processing should reuse [iniciarFlujoArchivo] instead.
   static Uint8List xorChunk({
     required Uint8List key,
     required Uint8List salt,
     required int fileIndex,
     required int chunkIndex,
+    int chunkSize = 64 * 1024,
     required Uint8List input,
   }) {
-    _validarKeySalt(key, salt);
-    if (fileIndex < 0 || chunkIndex < 0) {
-      throw ArgumentError('Índices MLDX negativos');
+    if (chunkIndex < 0 || chunkSize <= 0) {
+      throw ArgumentError('Índice o tamaño de chunk MLDX inválido');
     }
-    final seed = _seed(
+    final stream = iniciarFlujoArchivo(
       key: key,
       salt: salt,
-      domain: 'mldx-file-chunk-v1',
-      indexes: [fileIndex, chunkIndex],
+      fileIndex: fileIndex,
     );
-    return _xor(input, _shake(seed, input.length));
+    stream.seekToChunk(chunkIndex, chunkSize);
+    return stream.xorNext(input, chunkIndex: chunkIndex);
   }
 
   /// Encrypts/decrypts the manifest with the same XOR construction.
@@ -342,5 +363,40 @@ class ShakeXorMolde {
       difference |= left[i] ^ right[i];
     }
     return difference == 0;
+  }
+}
+
+class ShakeXorFileStream {
+  ShakeXorFileStream._(this._digest);
+
+  final SHAKEDigest _digest;
+  var _nextChunkIndex = 0;
+  var _started = false;
+
+  Uint8List xorNext(Uint8List input, {required int chunkIndex}) {
+    if (chunkIndex != _nextChunkIndex) {
+      throw StateError(
+        'chunkIndex $chunkIndex no coincide con el esperado $_nextChunkIndex',
+      );
+    }
+    final streamBytes = Uint8List(input.length);
+    _digest.doOutput(streamBytes, 0, streamBytes.length);
+    _started = true;
+    _nextChunkIndex++;
+    return ShakeXorMolde._xor(input, streamBytes);
+  }
+
+  void seekToChunk(int chunkIndex, int chunkSize) {
+    if (_started || chunkIndex < 0 || chunkSize <= 0) {
+      throw StateError('No se puede posicionar el flujo SHAKE');
+    }
+    var remaining = chunkIndex * chunkSize;
+    final discard = Uint8List(min(64 * 1024, remaining));
+    while (remaining > 0) {
+      final length = min(discard.length, remaining);
+      _digest.doOutput(discard, 0, length);
+      remaining -= length;
+    }
+    _nextChunkIndex = chunkIndex;
   }
 }

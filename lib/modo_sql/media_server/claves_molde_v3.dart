@@ -9,7 +9,7 @@ import 'package:pointycastle/digests/shake.dart';
 class ClavesMoldeV3 {
   ClavesMoldeV3._();
 
-  static const marker = 'shake256-xor-v2';
+  static const marker = 'shake256-xor-v3';
   static const saltLength = 64;
 
   static Future<Uint8List> derivarMaestra({
@@ -53,7 +53,7 @@ class ClavesMoldeV3 {
     ).deriveKey(
       secretKey: SecretKey(claveMaestra),
       nonce: _salBytes(salHex),
-      info: utf8.encode('mediablock-file-v2\u0000$molde\u0000$nombre'),
+      info: utf8.encode('mediablock-file-v3\u0000$molde\u0000$nombre'),
     );
     return Uint8List.fromList(await derivada.extractBytes());
   }
@@ -61,7 +61,7 @@ class ClavesMoldeV3 {
 
 List<int> _salBytes(String salHex) {
   if (salHex.length.isOdd || !RegExp(r'^[0-9a-fA-F]+$').hasMatch(salHex)) {
-    throw ArgumentError('mediablock: sal v2 inválida');
+    throw ArgumentError('mediablock: sal v3 inválida');
   }
   final bytes = <int>[];
   for (var i = 0; i < salHex.length; i += 2) {
@@ -69,7 +69,7 @@ List<int> _salBytes(String salHex) {
   }
   if (bytes.length != ClavesMoldeV3.saltLength) {
     throw ArgumentError(
-      'mediablock: la sal v2 debe tener ${ClavesMoldeV3.saltLength} bytes',
+      'mediablock: la sal v3 debe tener ${ClavesMoldeV3.saltLength} bytes',
     );
   }
   return bytes;
@@ -80,7 +80,7 @@ Future<Uint8List> _derivarMaestra(Map<String, Object?> message) async {
   final globalKey = message['llaveGlobal'] as Uint8List;
   final salt = (message['sal'] as List).cast<int>();
   final input = BytesBuilder(copy: false)
-    ..add(utf8.encode('mediablock-master-v2\u0000'))
+    ..add(utf8.encode('mediablock-master-v3\u0000'))
     ..add(_lengthPrefix(pass.length))
     ..add(pass)
     ..add(_lengthPrefix(globalKey.length))

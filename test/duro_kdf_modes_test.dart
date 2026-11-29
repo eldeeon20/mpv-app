@@ -5,7 +5,7 @@ import 'package:pr_app/modo_sql/media_server/claves_molde_v3.dart';
 import 'package:pr_app/modo_sql/media_server/duro.dart';
 
 void main() {
-  test('v2 derives stable, distinct per-file keys and salts the XOR stream',
+  test('v3 derives stable, distinct per-file keys and salts the XOR stream',
       () async {
     final salt = Duro.nuevaSal();
     final globalKey = Uint8List.fromList(List<int>.generate(64, (i) => i));

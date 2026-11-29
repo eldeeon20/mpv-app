@@ -1,7 +1,7 @@
 # MediaBlock: formato MLDX
 
-Este documento describe `shake256-xor-v2`. El archivo físico empieza con la
-firma `MLDX` y la versión `2`. El salt del molde es público; las llaves no se
+Este documento describe `shake256-xor-v3`. El archivo físico empieza con la
+firma `MLDX` y la versión `3`. El salt del molde es público; las llaves no se
 guardan en el `.mld`.
 
 ## Vista general
@@ -18,7 +18,7 @@ flowchart TD
     KM --> MF["Manifiesto y footer, con dominios SHAKE separados"]
     KM --> HKDF["HKDF-SHA256 por archivo: molde + nombre + salt público"]
     HKDF --> KF["Clave de archivo: 32 B"]
-    KF --> XOR["SHAKE256(key, salt, índice archivo, índice bloque)"]
+    KF --> XOR["Un estado SHAKE256 por archivo; doOutput continuo por chunkIndex"]
     XOR --> C["XOR con bytes del archivo"]
     C --> MLD["Bloques cifrados + manifiesto cifrado + footer"]
     MF --> MLD
@@ -61,7 +61,7 @@ Al crear o abrir un molde, se combinan la pass del molde, los 64 bytes de la
 llave global y el salt público de 64 bytes de su cabecera. SHAKE256 recibe:
 
 ```text
-"mediablock-master-v2\0"
+"mediablock-master-v3\0"
 || uint32_be(longitud(pass UTF-8)) || pass UTF-8
 || uint32_be(longitud(llave global)) || llave global
 || uint32_be(longitud(salt)) || salt
@@ -77,7 +77,7 @@ Para cada archivo se deriva una llave de 32 bytes:
 
    ```text
    salt = salt público del MLDX
-   info = "mediablock-file-v2\0" + nombreMolde + "\0" + nombreArchivo
+   info = "mediablock-file-v3\0" + nombreMolde + "\0" + nombreArchivo
    ```
 
 Las previas usan una subclave HMAC-SHA256 de esa llave de archivo y su nombre
@@ -93,10 +93,10 @@ subclave; no autentica el ciphertext.
 ## Qué significa SHAKE256 en este formato
 
 `SHAKEDigest(256)` selecciona SHAKE256: la capacidad de Keccak es 512 bits
-(resistencia genérica de 256 bits) y la tasa de absorción es 1088 bits, es
-decir, 136 bytes. El `256` no limita la salida a 256 bits: el tamaño de salida
-lo decide cada llamada al XOF. Para un bloque de 64 KiB, se piden exactamente
-64 KiB de flujo.
+(resistencia genérica de 256 bits) y el rate es 1088 bits, es decir, 136 bytes.
+Ese rate interno no es el tamaño de los chunks del archivo. `Duro` conserva
+chunks de 64 × 1024 bytes (65.536 bytes = 64 KiB); SHAKE entrega 65.536 bytes
+continuos para cada llamada de salida, conservando el mismo estado XOF.
 
 ```mermaid
 flowchart LR
@@ -121,8 +121,14 @@ cifrar:    0x41 XOR 0x9c = 0xdd
 descifrar: 0xdd XOR 0x9c = 0x41
 ```
 
-En un archivo real, el flujo es diferente para cada combinación de clave,
-salt, `fileIndex` y `chunkIndex`. No se guarda ni se transmite el flujo SHAKE.
+En un archivo real hay una sola semilla por archivo: clave de archivo, salt y
+`fileIndex`. El flujo no incluye `chunkIndex` en la semilla. Cada `chunkIndex`
+identifica la posición del chunk en el archivo y la llamada siguiente consume
+los bytes siguientes del mismo estado SHAKE.
+
+Por ejemplo, un archivo de 1 MiB tiene 16 chunks: el primer `doOutput` entrega
+los bytes 0–65.535 del flujo; el siguiente entrega 65.536–131.071, y así hasta
+el índice 15. No se reinicia SHAKE al cambiar de chunk.
 
 ## Cabecera, archivos y manifiesto: cómo el molde enumera su contenido
 
@@ -162,7 +168,7 @@ datos empieza en el byte 69.
 | Offset | Tamaño | Contenido |
 |---|---:|---|
 | 0 | 4 B | Magic ASCII `MLDX` |
-| 4 | 1 B | Versión `2` |
+| 4 | 1 B | Versión `3` |
 | 5 | 64 B | Salt público aleatorio |
 | 69 | Variable | Bloques cifrados de archivos y previas, concatenados |
 | `manifestStart` | Variable | Manifiesto JSON cifrado con XOR/SHAKE256 |
@@ -176,7 +182,7 @@ El manifiesto descifrado tiene esta forma (los hashes son ilustrativos):
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "count": 1,
   "files": [
     {
@@ -202,10 +208,10 @@ bytes cifrados de esa entrada; `length` es el tamaño del contenido claro. Los
 ```mermaid
 flowchart TD
     SRC["Cada archivo origen"] --> HASH["SHA-256 del archivo claro"]
-    SRC --> SPLIT["Leer bloques de hasta 64 KiB"]
+    SRC --> SPLIT["Leer chunk de archivo: 64 KiB"]
     SPLIT --> KEY["Derivar clave por archivo"]
-    KEY --> SEED["Semilla SHAKE: dominio + clave + salt + índices"]
-    SEED --> STREAM["Generar flujo del mismo largo que el bloque"]
+    KEY --> SEED["Inicializar SHAKE una vez: dominio + clave + salt + fileIndex"]
+    SEED --> STREAM["Mantener estado; doOutput por cada chunkIndex"]
     SPLIT --> XOR["C = claro XOR flujo"]
     STREAM --> XOR
     XOR --> DATA["Anexar ciphertext y registrar offset/length/index"]
@@ -216,17 +222,19 @@ flowchart TD
     ENC --> FOOT["Anexar manifiesto cifrado y footer de 8 B"]
 ```
 
-Para cada bloque, la semilla se serializa así:
+La semilla se crea una sola vez por archivo:
 
 ```text
-"mldx-file-chunk-v1" || 0x00
+"mldx-file-stream-v3" || 0x00
 || uint32_be(longitud(clave)) || clave
 || salt64
 || uint64_be(fileIndex)
-|| uint64_be(chunkIndex)
 ```
 
-SHAKE256 expande esa semilla hasta el largo del bloque. El ciphertext es:
+`chunkIndex` no se agrega a la semilla: identifica el chunk actual. El
+cifrador mantiene el mismo objeto SHAKE y hace `doOutput` por cada chunk de
+64 KiB. Así, las llamadas consumen consecutivamente el mismo flujo sin
+reinicializar ni volver a absorber la semilla. El ciphertext de cada tramo es:
 
 ```text
 ciphertext = plaintext XOR flujo_SHAKE
@@ -236,11 +244,11 @@ El manifiesto usa `mldx-manifest-v1`; la longitud del footer usa
 `mldx-manifest-length-v1`. La separación de dominios evita reutilizar el mismo
 flujo entre datos, manifiesto y footer.
 
-Cada bloque se puede descifrar sin procesar los anteriores: se calcula su
-offset usando el inicio del archivo, el tamaño de bloque y su índice; se
-reconstruye su flujo SHAKE con los índices guardados/calculados y se aplica
-XOR. Esta independencia es lo que permite leer rangos desde disco o mediante
-HTTP Range.
+Al pedir un rango que empieza después del byte cero, se inicializa el estado
+una vez y se consume la salida anterior hasta alcanzar ese offset. Luego se
+descifran consecutivamente los chunks solicitados con el mismo estado. Por eso
+un rango lejano requiere avanzar por la salida previa; SHAKE no ofrece un salto
+instantáneo a un offset arbitrario.
 
 ## Descifrado y lectura por rangos
 
@@ -255,9 +263,9 @@ flowchart TD
     MASTER --> MAN
     MAN --> VALID["Validar JSON, cantidad, índices, rangos y salt"]
     VALID --> FIND["Buscar archivo, offset, length e índice"]
-    FIND --> RANGE["Leer solo los bloques que cubren el rango solicitado"]
+    FIND --> RANGE["Leer chunks de 64 KiB que cubren el rango"]
     MASTER --> FILEKEY["HKDF-SHA256: derivar clave del archivo"]
-    FILEKEY --> XOR["Generar el mismo flujo SHAKE y aplicar XOR"]
+    FILEKEY --> XOR["Un SHAKE por archivo; avanzar hasta el rango y continuar"]
     RANGE --> XOR
     XOR --> CLEAR["Entregar bytes claros del rango"]
     CLEAR --> FULL{"¿Se pidió el archivo completo?"}
@@ -273,10 +281,12 @@ cantidad, índices consecutivos y rangos dentro de la zona de datos.
 
 Luego busca por `name`, toma `index`, `offset`, `length` y `sha256`, y coteja
 `offset`/`length` con la fila SQL. Para la petición `[desde, hasta)`, calcula
-los bloques desde `desde ~/ 64 KiB` hasta `(hasta - 1) ~/ 64 KiB`, lee solo esos
-bytes desde el `.mld` local o mediante HTTP Range, y reconstruye SHAKE256 con
-la llave de archivo, el salt, `index` y el número de bloque. XOR recupera el
-tramo claro. El hash del manifiesto se compara con el SHA-256 del contenido
+los chunks desde `desde ~/ 64 KiB` hasta `(hasta - 1) ~/ 64 KiB` y lee solo
+esos bytes desde el `.mld` local o mediante HTTP Range. Inicializa SHAKE256
+con la llave de archivo, el salt y `fileIndex`; si el rango empieza después
+del byte cero, consume la salida previa hasta ese offset. Los chunks siguientes
+se extraen del mismo estado, y `chunkIndex` solo indica cuál se procesa. XOR
+recupera el tramo claro. El hash del manifiesto se compara con el SHA-256 del contenido
 cuando se leyó el archivo completo; un rango parcial no permite comprobar el
 hash del archivo entero.
 
@@ -306,11 +316,12 @@ hecha.
 
 ## Prueba de integración en GitHub Actions
 
-`test/shake_xor_molde_test.dart` crea un `.mld` temporal con `uno.txt` y
-`dos.txt` usando las mismas derivaciones y rutinas de cifrado del formato.
-Después abre el manifiesto desde el footer, comprueba los nombres, índices,
-offsets, tamaños y SHA-256, descifra ambos rangos y vuelve a comparar el
-contenido y sus hashes. El workflow `test-shake-argon` ejecuta esta prueba al
+`test/shake_xor_molde_test.dart` crea un `.mld` temporal con `uno.txt` (1 MiB)
+y `dos.txt` usando `CreateMoldeSql.crear`. Así, `uno.txt` cruza 16 chunks de
+64 KiB durante una sola salida SHAKE continua. Después el test lee las filas
+SQL y el manifiesto cifrado, comprueba nombres, índices, offsets, tamaños y
+SHA-256, descifra ambos archivos por el flujo de lectura real y compara sus
+contenidos y hashes. El workflow `test-shake-argon` ejecuta esta prueba al
 modificarse el test o el código MLDX.
 
 ## Implementación

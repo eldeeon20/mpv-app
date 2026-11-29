@@ -14,12 +14,13 @@ class Duro {
 
   static const trozoClaro = 64 * 1024;
   static const overhead = 0;
-  static const modoV2 = ShakeXorMolde.marker;
+  static const modoV3 = ShakeXorMolde.marker;
   static const _pbkdf2Vueltas = 20000;
 
   static String nuevaSal() {
     final r = Random.secure();
-    final b = List<int>.generate(ShakeXorMolde.saltLength, (_) => r.nextInt(256));
+    final b =
+        List<int>.generate(ShakeXorMolde.saltLength, (_) => r.nextInt(256));
     return b.map((e) => e.toRadixString(16).padLeft(2, '0')).join();
   }
 
@@ -224,6 +225,7 @@ class Duro {
     required Uint8List claveArchivo,
     required Uint8List sal,
     required int indice,
+    int chunkSize = trozoClaro,
     int fileIndex = 0,
     required Uint8List claro,
   }) async {
@@ -232,6 +234,7 @@ class Duro {
       salt: sal,
       fileIndex: fileIndex,
       chunkIndex: indice,
+      chunkSize: chunkSize,
       input: claro,
     );
   }
@@ -240,6 +243,7 @@ class Duro {
     required Uint8List claveArchivo,
     required Uint8List sal,
     required int indice,
+    int chunkSize = trozoClaro,
     int fileIndex = 0,
     required Uint8List paquete,
   }) async {
@@ -248,6 +252,7 @@ class Duro {
       salt: sal,
       fileIndex: fileIndex,
       chunkIndex: indice,
+      chunkSize: chunkSize,
       input: paquete,
     );
   }
@@ -275,15 +280,24 @@ class Duro {
     if (rango.modo != ShakeXorMolde.marker) {
       throw StateError('mediablock: modo ${rango.modo} no soportado');
     }
+    final stream = ShakeXorMolde.iniciarFlujoArchivo(
+      key: claveArchivo,
+      salt: sal,
+      fileIndex: rango.fileIndex,
+    );
+    if (rango.paquetes.isNotEmpty) {
+      final firstIndex = rango.paquetes.first.indice;
+      stream.seekToChunk(firstIndex, rango.trozo);
+    }
     final fuera = <int>[];
+    var expectedIndex =
+        rango.paquetes.isEmpty ? 0 : rango.paquetes.first.indice;
     for (final p in rango.paquetes) {
-      final claro = await descifrarTrozo(
-        claveArchivo: claveArchivo,
-        sal: sal,
-        indice: p.indice,
-        fileIndex: rango.fileIndex,
-        paquete: p.bytes,
-      );
+      if (p.indice != expectedIndex) {
+        throw StateError('mediablock: índices de chunks discontinuos');
+      }
+      final claro = stream.xorNext(p.bytes, chunkIndex: p.indice);
+      expectedIndex++;
       final iniTrozo = p.indice * rango.trozo;
       final d = (rango.desde - iniTrozo).clamp(0, claro.length);
       var h = (rango.hasta - iniTrozo).clamp(0, claro.length);
@@ -323,17 +337,16 @@ Future<int> _cifrarArchivoADisco(Map<String, Object?> m) async {
     final archivoSalida =
         File(m['destino'] as String).openSync(mode: FileMode.append);
     salida = archivoSalida;
+    final stream = ShakeXorMolde.iniciarFlujoArchivo(
+      key: m['clave'] as Uint8List,
+      salt: m['sal'] as Uint8List,
+      fileIndex: m['fileIndex'] as int,
+    );
     var indice = 0;
     while (true) {
       final trozo = entrada.readSync(m['trozo'] as int);
       if (trozo.isEmpty) break;
-      final paquete = await Duro.cifrarTrozo(
-        claveArchivo: m['clave'] as Uint8List,
-        sal: m['sal'] as Uint8List,
-        indice: indice,
-        fileIndex: m['fileIndex'] as int,
-        claro: trozo,
-      );
+      final paquete = stream.xorNext(trozo, chunkIndex: indice);
       archivoSalida.writeFromSync(paquete);
       procesado += trozo.length;
       indice++;

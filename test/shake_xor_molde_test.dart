@@ -87,7 +87,10 @@ void main() {
     const moldName = 'roundtrip';
     const moldPassword = 'pass de prueba';
     final expected = <String, List<int>>{
-      'uno.txt': utf8.encode('primer archivo de prueba\n'),
+      'uno.txt': List<int>.generate(
+        1024 * 1024,
+        (index) => 0x41 + index % 26,
+      ),
       'dos.txt': utf8.encode('segundo archivo con contenido diferente\n'),
     };
     for (final entry in expected.entries) {
@@ -141,7 +144,7 @@ void main() {
       final decrypted = await CreateMoldeSql.pedirRango(
         claveSql: moldPassword,
         molde: moldName,
-        nombre: name,
+        archivo: name,
         desde: 0,
         hasta: clear.length,
         info: moldInfo,
@@ -199,5 +202,53 @@ void main() {
     );
 
     expect(first, isNot(equals(second)));
+  });
+
+  test('keeps one SHAKE stream continuous across sixteen 64 KiB chunks', () {
+    const chunkSize = 64 * 1024;
+    const fileIndex = 7;
+    final key = Uint8List.fromList(List<int>.generate(64, (index) => index));
+    final salt = ShakeXorMolde.nuevaSal();
+    final clear =
+        Uint8List.fromList(List<int>.generate(16 * chunkSize, (i) => i % 251));
+    final oneOutput = ShakeXorMolde.iniciarFlujoArchivo(
+      key: key,
+      salt: salt,
+      fileIndex: fileIndex,
+    ).xorNext(clear, chunkIndex: 0);
+
+    final stream = ShakeXorMolde.iniciarFlujoArchivo(
+      key: key,
+      salt: salt,
+      fileIndex: fileIndex,
+    );
+    final encryptedChunks = BytesBuilder(copy: false);
+    var chunkIndex = 0;
+    for (var start = 0; start < clear.length; start += chunkSize) {
+      final end =
+          start + chunkSize < clear.length ? start + chunkSize : clear.length;
+      encryptedChunks.add(
+        stream.xorNext(
+          Uint8List.sublistView(clear, start, end),
+          chunkIndex: chunkIndex,
+        ),
+      );
+      chunkIndex++;
+    }
+
+    final joined = encryptedChunks.takeBytes();
+    expect(chunkIndex, 16);
+    expect(joined, oneOutput);
+    expect(
+      ShakeXorMolde.xorChunk(
+        key: key,
+        salt: salt,
+        fileIndex: fileIndex,
+        chunkIndex: 1,
+        chunkSize: chunkSize,
+        input: Uint8List.sublistView(clear, chunkSize, chunkSize * 2),
+      ),
+      joined.sublist(chunkSize, chunkSize * 2),
+    );
   });
 }

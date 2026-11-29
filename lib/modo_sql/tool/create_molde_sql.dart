@@ -84,7 +84,7 @@ class CreateMoldeSql {
     required String molde,
     required String archivo,
     required String salHex,
-    String cifrado = Duro.modoV2,
+    String cifrado = Duro.modoV3,
   }) async {
     final k = '${_k(claveSql, molde)}\x00$archivo\x00$salHex\x00$cifrado';
     final ya = _memoClaves[k];
@@ -300,7 +300,7 @@ class CreateMoldeSql {
     List<String> tags = const [],
     Map<String, List<String>>? tagsPorArchivo,
     int trozoClaro = Duro.trozoClaro,
-    String cifrado = Duro.modoV2,
+    String cifrado = Duro.modoV3,
     String? passIndice,
     // Captura de video (surface oculta del creador). Sin captura,
     // los videos quedan sin previas (icono+formato).
@@ -314,7 +314,7 @@ class CreateMoldeSql {
     if (trozoClaro <= 0) {
       throw ArgumentError('mediablock: trozoClaro debe ser > 0');
     }
-    if (cifrado != Duro.modoV2 && cifrado != ClavesMoldeV3.marker) {
+    if (cifrado != Duro.modoV3 && cifrado != ClavesMoldeV3.marker) {
       throw ArgumentError.value(cifrado, 'cifrado', 'modo no soportado');
     }
     final origen = Directory(origenDir);
@@ -784,7 +784,7 @@ class CreateMoldeSql {
           cache: cache,
           info: infoOk,
           filas: fichas,
-          claveArchivo: infoOk.cifrado == Duro.modoV2 ||
+          claveArchivo: infoOk.cifrado == Duro.modoV3 ||
                   infoOk.cifrado == ClavesMoldeV3.marker
               ? await Duro.claveEntrada(
                   claveArchivo: claveOk,

@@ -49,6 +49,7 @@ void main() {
           claveArchivo: key,
           sal: salt,
           indice: chunkIndex,
+          chunkSize: chunkSize,
           fileIndex: 0,
           paquete: Uint8List.fromList(packet),
         );
