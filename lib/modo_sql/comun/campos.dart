@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../app/paleta.dart';
+
 /// Comunes chicos: formato de bytes, campo de texto y vacío con +.
 
 String fmtBytes(int bytes) {
@@ -41,14 +43,13 @@ class VacioConMas extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       children: [
         const SizedBox(height: 48),
-        const Icon(Icons.photo_library_outlined,
-            size: 64, color: Colors.grey),
+        Icon(Icons.photo_library_outlined,
+            size: 64, color: Paleta.suave(context)),
         const SizedBox(height: 12),
         Center(
           child: Text(
             texto,
-            style:
-                const TextStyle(fontSize: 14, color: Colors.grey),
+            style: TextStyle(fontSize: 14, color: Paleta.suave(context)),
           ),
         ),
         const SizedBox(height: 12),

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../../app/paleta.dart';
 import '../media_server/media_server.dart';
 
 /// Cuadrícula de vista previa con UN SOLO scroll libre (slivers).
@@ -113,10 +114,12 @@ class MiniGrid extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           border: Border.all(
-              color: selNombre == f.nombre
-                  ? Colors.tealAccent
-                  : Colors.white24),
-          borderRadius: BorderRadius.circular(8),
+            color: selNombre == f.nombre
+                ? Paleta.seleccion(context)
+                : Paleta.borde(context),
+            width: selNombre == f.nombre ? 2 : 1,
+          ),
+          borderRadius: BorderRadius.circular(12),
         ),
         clipBehavior: Clip.antiAlias,
         child: Stack(
@@ -179,15 +182,22 @@ class MiniGrid extends StatelessWidget {
                 onTap: () => onEntrarDir(dirs[i]),
                 child: Container(
                   decoration: BoxDecoration(
-                    border: Border.all(color: Colors.amber),
-                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: Paleta.oscuro(context)
+                          ? Colors.amber
+                          : Colors.amber.shade700,
+                    ),
+                    borderRadius: BorderRadius.circular(12),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Icon(Icons.folder_rounded,
-                          size: 30, color: Colors.amber),
+                      Icon(Icons.folder_rounded,
+                          size: 30,
+                          color: Paleta.oscuro(context)
+                              ? Colors.amber
+                              : Colors.amber.shade700),
                       Text(
                         dirs[i],
                         maxLines: 1,

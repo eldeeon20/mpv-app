@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pr_app/services/app_db.dart';
 
+import '../app/paleta.dart';
 import 'admin/panel_admin.dart';
 import '../app/rust_init.dart';
 import 'preview/dialogo_video.dart';
@@ -377,11 +378,18 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                 filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
                 child: Container(
                   decoration: BoxDecoration(
-                    color: const Color(0xFF152438).withValues(alpha: 0.76),
+                    color: Paleta.oscuro(context)
+                        ? const Color(0xFF152438).withValues(alpha: 0.76)
+                        : Colors.white.withValues(alpha: 0.88),
                     borderRadius: BorderRadius.circular(24),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.1),
-                    ),
+                    border: Border.all(color: Paleta.borde(context)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.06),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
                   ),
                   padding:
                       const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
@@ -390,14 +398,18 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                     dividerColor: Colors.transparent,
                     indicatorSize: TabBarIndicatorSize.tab,
                     indicator: BoxDecoration(
-                      color: const Color(0xFF67E8F9).withValues(alpha: 0.15),
+                      color: Paleta.acentoSuave(context),
                       borderRadius: BorderRadius.circular(18),
                     ),
-                    labelColor: const Color(0xFF9BEAF5),
-                    unselectedLabelColor: const Color(0xFF9BAEC2),
+                    labelColor: Paleta.acento(context),
+                    unselectedLabelColor: Paleta.suave(context),
                     labelStyle: const TextStyle(
-                      fontSize: 9,
+                      fontSize: 11,
                       fontWeight: FontWeight.w600,
+                    ),
+                    unselectedLabelStyle: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
                     ),
                     labelPadding: EdgeInsets.zero,
                     tabs: const [

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../app/paleta.dart';
 import '../media/media_player.dart';
 
 String _fmt(Duration d) {
@@ -150,23 +151,43 @@ class _MediaScreenState extends State<MediaScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (_hasVideo)
-            AspectRatio(
-              aspectRatio: 16 / 9,
-              child: Video(controller: mp.videoController),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Paleta.visor,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Paleta.borde(context)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.18),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Video(controller: mp.videoController),
+                ),
+              ),
             )
           else
             Container(
               height: 120,
               decoration: BoxDecoration(
-                color: Colors.grey[900],
-                borderRadius: BorderRadius.circular(12),
+                color: Paleta.oscuro(context)
+                    ? const Color(0xFF111D2D)
+                    : const Color(0xFFE8EEF5),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Paleta.borde(context)),
               ),
-              child:
-                  const Icon(Icons.music_note, size: 56, color: Colors.grey),
+              child: Icon(Icons.music_note,
+                  size: 56, color: Paleta.suave(context)),
             ),
           const SizedBox(height: 8),
           Text(mp.status,
-              style: const TextStyle(fontSize: 13, color: Colors.grey)),
+              style: TextStyle(fontSize: 13, color: Paleta.suave(context))),
           if (mp.current.isNotEmpty)
             Row(
               children: [
@@ -184,12 +205,12 @@ class _MediaScreenState extends State<MediaScreen> {
                     if (mounted) setState(() {});
                   },
                   icon: Icon(fav ? Icons.star : Icons.star_border,
-                      color: fav ? Colors.amber : Colors.grey),
+                      color: fav ? Colors.amber : Paleta.suave(context)),
                 ),
                 IconButton(
                   tooltip: 'Agregar a lista',
                   onPressed: () => _dialogoAgregarALista(context, mp.current),
-                  icon: const Icon(Icons.playlist_add, color: Colors.grey),
+                  icon: Icon(Icons.playlist_add, color: Paleta.suave(context)),
                 ),
               ],
             ),
@@ -225,11 +246,11 @@ class _MediaScreenState extends State<MediaScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(_fmt(Duration(milliseconds: posMs.round())),
-                              style: const TextStyle(
-                                  fontSize: 11, color: Colors.grey)),
+                              style: TextStyle(
+                                  fontSize: 11, color: Paleta.suave(context))),
                           Text(_fmt(dur),
-                              style: const TextStyle(
-                                  fontSize: 11, color: Colors.grey)),
+                              style: TextStyle(
+                                  fontSize: 11, color: Paleta.suave(context))),
                         ],
                       ),
                     ],
@@ -253,8 +274,8 @@ class _MediaScreenState extends State<MediaScreen> {
                   icon: const Icon(Icons.skip_previous, size: 32),
                 ),
                 Text('${mp.queueIndex + 1}/${mp.queueLength}',
-                    style:
-                        const TextStyle(fontSize: 12, color: Colors.grey)),
+                    style: TextStyle(
+                        fontSize: 12, color: Paleta.suave(context))),
                 IconButton(
                   onPressed: () => mp.next(),
                   icon: const Icon(Icons.skip_next, size: 32),

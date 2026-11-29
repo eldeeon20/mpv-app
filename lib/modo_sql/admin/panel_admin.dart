@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../app/paleta.dart';
+
 /// Panel admin: por molde muestra su SQL y su .mld, y permite MOVERLOS
 /// a otro directorio (actualiza la SQL y el índice, OJO: mueve todo
 /// junto o nada).
@@ -50,10 +52,10 @@ class PanelAdmin extends StatelessWidget {
       const Text('Admin (rutas de cada molde)',
           style: TextStyle(fontWeight: FontWeight.bold)),
       const SizedBox(height: 4),
-      const Text(
+      Text(
         'El índice guarda la relación: qué SQL + su pass + dónde. '
         'Mover cambia .db + .mld juntos y actualiza todo.',
-        style: TextStyle(fontSize: 11, color: Colors.grey),
+        style: TextStyle(fontSize: 11, color: Paleta.suave(context)),
       ),
       const SizedBox(height: 6),
       const Text('Índice: Download/mediablock/indice.db (cifrado)',
@@ -67,7 +69,7 @@ class PanelAdmin extends StatelessWidget {
             cacheResumen.isEmpty
                 ? 'Caché vacía (límite $cacheLimiteKb KB por molde)'
                 : '$cacheResumen · límite $cacheLimiteKb KB por molde',
-            style: const TextStyle(fontSize: 11, color: Colors.grey),
+            style: TextStyle(fontSize: 11, color: Paleta.suave(context)),
           ),
         ),
         TextButton(
@@ -89,15 +91,15 @@ class PanelAdmin extends StatelessWidget {
           suave
               ? '2 hilos: scroll libre, previews en orden'
               : 'libre ($maxHilos hilos, en uso: $hilosEnUso)',
-          style: const TextStyle(fontSize: 11, color: Colors.grey),
+          style: TextStyle(fontSize: 11, color: Paleta.suave(context)),
         ),
         value: suave,
         onChanged: onSuave,
       ),
       const Divider(height: 12),
       if (entradas.isEmpty)
-        const Text('Sin entradas en el índice',
-            style: TextStyle(fontSize: 12, color: Colors.grey)),
+        Text('Sin entradas en el índice',
+            style: TextStyle(fontSize: 12, color: Paleta.suave(context))),
       for (final e in entradas)
         Card(
           margin: const EdgeInsets.symmetric(vertical: 4),

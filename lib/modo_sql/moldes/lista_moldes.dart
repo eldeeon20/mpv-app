@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/paleta.dart';
 import '../comun/campos.dart';
 import '../media_server/media_server.dart';
 
@@ -108,10 +109,11 @@ class _ListaMoldesState extends State<ListaMoldes> {
           ),
         ]),
         if (widget.moldes.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text('No hay moldes (tocá + para crear o indexá)',
-                style: TextStyle(fontSize: 12, color: Colors.grey)),
+                style:
+                    TextStyle(fontSize: 12, color: Paleta.suave(context))),
           ),
         for (final s in subs)
           _tileCarpeta(vista, s),

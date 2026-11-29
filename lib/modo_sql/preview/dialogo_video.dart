@@ -55,14 +55,19 @@ class _DialogoVideoEstado extends State<DialogoVideo> {
     return Dialog(
       insetPadding: EdgeInsets.zero,
       backgroundColor: Colors.black,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: Column(
         children: [
           AppBar(
-            backgroundColor: Colors.black,
+            backgroundColor: Colors.transparent,
+            foregroundColor: Colors.white,
             title: Text(widget.titulo,
-                style: const TextStyle(fontSize: 13)),
+                style: const TextStyle(
+                    fontSize: 14, fontWeight: FontWeight.w600)),
             leading: IconButton(
-              icon: const Icon(Icons.close),
+              tooltip: 'Cerrar',
+              icon: const Icon(Icons.close_rounded),
               onPressed: () => Navigator.pop(context),
             ),
           ),
@@ -86,6 +91,12 @@ class _DialogoVideoEstado extends State<DialogoVideo> {
                       : Icons.play_arrow_rounded),
                   label:
                       Text(sonando ? 'Pausar' : 'Reproducir'),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 24, vertical: 14),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(30)),
+                  ),
                 );
               },
             ),

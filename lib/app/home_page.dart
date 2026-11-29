@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'paleta.dart';
 import '../modo_sql/mediablock_screen.dart';
 
 /// Inicio de la app: almacenamiento de MediaBlock y sus previas.
@@ -27,6 +28,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    final oscuro = Paleta.oscuro(context);
     return Scaffold(
       drawer: Drawer(
         child: SafeArea(
@@ -73,16 +75,22 @@ class _HomePageState extends State<HomePage> {
         ),
       ),
       body: DecoratedBox(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [
-              Color(0xFF10243A),
-              Color(0xFF07111F),
-              Color(0xFF050B14),
-            ],
-            stops: [0, 0.42, 1],
+            colors: oscuro
+                ? const [
+                    Color(0xFF10243A),
+                    Color(0xFF07111F),
+                    Color(0xFF050B14),
+                  ]
+                : const [
+                    Color(0xFFE7F2FA),
+                    Color(0xFFF4F8FC),
+                    Color(0xFFFFFFFF),
+                  ],
+            stops: const [0, 0.42, 1],
           ),
         ),
         child: SafeArea(
@@ -121,11 +129,11 @@ class _DriveHeader extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                const Text(
                   'Mi almacenamiento',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -135,13 +143,13 @@ class _DriveHeader extends StatelessWidget {
                     letterSpacing: -0.3,
                   ),
                 ),
-                SizedBox(height: 3),
+                const SizedBox(height: 3),
                 Text(
                   'Archivos cifrados y vistas previas',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: Color(0xFF9BAEC2),
+                    color: Paleta.suave(context),
                     fontSize: 11,
                   ),
                 ),
