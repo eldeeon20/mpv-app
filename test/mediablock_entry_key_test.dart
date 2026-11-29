@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pr_app/modo_sql/media_server/duro.dart';
 
 void main() {
-  test('derives an independent authenticated key for each preview entry',
+  test('derives an independent key for each preview entry',
       () async {
     final archivoKey = await Duro.claveArchivo(
       clave: 'molde-password',
@@ -28,24 +28,27 @@ void main() {
 
     final package = await Duro.cifrarTrozo(
       claveArchivo: previewKey,
+      sal: Uint8List(64),
       indice: 0,
       claro: clear,
     );
     expect(
       await Duro.descifrarTrozo(
         claveArchivo: previewKey,
+        sal: Uint8List(64),
         indice: 0,
         paquete: package,
       ),
       equals(clear),
     );
-    await expectLater(
-      Duro.descifrarTrozo(
+    expect(
+      await Duro.descifrarTrozo(
         claveArchivo: archivoKey,
+        sal: Uint8List(64),
         indice: 0,
         paquete: package,
       ),
-      throwsA(isA<StateError>()),
+      isNot(clear),
     );
   });
 }

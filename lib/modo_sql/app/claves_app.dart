@@ -29,20 +29,23 @@ class ClavesApp {
   Future<Uint8List> _maestra() async {
     final dir = await getApplicationSupportDirectory();
     final f = File('${dir.path}/app_master.key');
-    try {
-      if (await f.exists()) {
-        final b = await f.readAsBytes();
-        if (b.length == 32) return Uint8List.fromList(b);
+    if (await f.exists()) {
+      final bytes = await f.readAsBytes();
+      if (bytes.length != 32) {
+        throw StateError('La llave maestra local está dañada');
       }
-    } catch (_) {}
+      return Uint8List.fromList(bytes);
+    }
     final r = Random.secure();
     final k = Uint8List.fromList(
         List<int>.generate(32, (_) => r.nextInt(256)));
-    try {
-      await f.writeAsBytes(k, flush: true);
-    } catch (_) {}
+    await f.writeAsBytes(k, flush: true);
     return k;
   }
+
+  /// Llave global local usada junto con la pass para derivar llaves de molde.
+  Future<Uint8List> llaveGlobalMolde() async =>
+      Uint8List.fromList(await _maestra());
 
   static Uint8List _nonceAzar() {
     final r = Random.secure();

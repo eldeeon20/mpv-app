@@ -4,11 +4,11 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
-/// Derivación de claves del formato v3; el cifrado de bloques vive en Duro.
+/// Derivación de claves para el formato SHAKE256-XOR del molde.
 class ClavesMoldeV3 {
   ClavesMoldeV3._();
 
-  static const marker = 'gcm-c-entry-v3-argon2id-m131072-t2-p1';
+  static const marker = 'shake256-xor-v1';
   static const memoriaKiB = 128 * 1024;
   static const iteraciones = 2;
 
@@ -31,11 +31,11 @@ class ClavesMoldeV3 {
     required String nombre,
     required String salHex,
   }) async {
-    if (claveMaestra.length != 32) {
+    if (claveMaestra.length < 32) {
       throw ArgumentError.value(
         claveMaestra.length,
         'claveMaestra',
-        'debe tener 32 bytes',
+        'debe tener al menos 32 bytes',
       );
     }
     final derivada = await Hkdf(

@@ -6,18 +6,20 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
-/// Cifrado DURO por trozos (AES-256-GCM). Solo gcm-c (sin xor legacy).
+import 'shake_xor_molde.dart';
+
+/// XOR por trozos con flujo SHAKE256; el salt es público y único por molde.
 class Duro {
   Duro._();
 
   static const trozoClaro = 64 * 1024;
-  static const overhead = 12 + 16;
-  static const modoV2 = 'gcm-c-entry-v2';
+  static const overhead = 0;
+  static const modoV2 = ShakeXorMolde.marker;
   static const _pbkdf2Vueltas = 20000;
 
   static String nuevaSal() {
     final r = Random.secure();
-    final b = List<int>.generate(16, (_) => r.nextInt(256));
+    final b = List<int>.generate(ShakeXorMolde.saltLength, (_) => r.nextInt(256));
     return b.map((e) => e.toRadixString(16).padLeft(2, '0')).join();
   }
 
@@ -76,6 +78,8 @@ class Duro {
   /// La memoria usada queda limitada a un trozo claro y uno cifrado.
   static Future<int> cifrarArchivoADiscoHilo({
     required Uint8List claveArchivo,
+    required Uint8List sal,
+    required int fileIndex,
     required int trozoClaro,
     required String origen,
     required String destino,
@@ -91,6 +95,8 @@ class Duro {
     }
     return Isolate.run(() => _cifrarArchivoADisco({
           'clave': claveArchivo,
+          'sal': sal,
+          'fileIndex': fileIndex,
           'trozo': trozoClaro,
           'origen': origen,
           'destino': destino,
@@ -98,13 +104,16 @@ class Duro {
         }));
   }
 
-  /// Descifra un rango en HILO aparte (el GCM por trozo sale del UI).
+  /// Descifra un rango en HILO aparte para no bloquear el hilo UI.
   static Future<Uint8List> descifrarRangoHilo({
     required Uint8List claveArchivo,
+    required Uint8List sal,
     required RangoCrudo rango,
   }) {
     return Isolate.run(() => _descifrarHilo({
           'clave': claveArchivo,
+          'sal': sal,
+          'fileIndex': rango.fileIndex,
           'modo': rango.modo,
           'archivo': rango.archivo,
           'desde': rango.desde,
@@ -198,21 +207,6 @@ class Duro {
         }));
   }
 
-  static Uint8List _nonce(int i) {
-    final b = Uint8List(12);
-    final v = ByteData.sublistView(b);
-    v.setUint64(4, i.toUnsigned(64), Endian.big);
-    return b;
-  }
-
-  static Future<Uint8List> _claveTrozo(Uint8List claveArchivo, int i) async {
-    final mac = await Hmac.sha256().calculateMac(
-      utf8.encode('molde-chunk|$i'),
-      secretKey: SecretKey(claveArchivo),
-    );
-    return Uint8List.fromList(mac.bytes);
-  }
-
   /// Subclave por entrada, para que archivos y previas nunca reutilicen
   /// la misma pareja clave/nonce aunque ambos empiecen en el bloque cero.
   static Future<Uint8List> claveEntrada({
@@ -228,42 +222,34 @@ class Duro {
 
   static Future<Uint8List> cifrarTrozo({
     required Uint8List claveArchivo,
+    required Uint8List sal,
     required int indice,
+    int fileIndex = 0,
     required Uint8List claro,
   }) async {
-    final aes = AesGcm.with256bits();
-    final box = await aes.encrypt(
-      claro,
-      secretKey: SecretKey(await _claveTrozo(claveArchivo, indice)),
-      nonce: _nonce(indice),
+    return ShakeXorMolde.xorChunk(
+      key: claveArchivo,
+      salt: sal,
+      fileIndex: fileIndex,
+      chunkIndex: indice,
+      input: claro,
     );
-    return Uint8List.fromList(box.concatenation());
   }
 
   static Future<Uint8List> descifrarTrozo({
     required Uint8List claveArchivo,
+    required Uint8List sal,
     required int indice,
+    int fileIndex = 0,
     required Uint8List paquete,
   }) async {
-    if (paquete.length < overhead) {
-      throw StateError(
-          'mediablock: trozo $indice truncado (${paquete.length} bytes)');
-    }
-    final aes = AesGcm.with256bits();
-    try {
-      final claro = await aes.decrypt(
-        SecretBox.fromConcatenation(
-          paquete,
-          nonceLength: 12,
-          macLength: 16,
-        ),
-        secretKey: SecretKey(await _claveTrozo(claveArchivo, indice)),
-      );
-      return Uint8List.fromList(claro);
-    } catch (e) {
-      throw StateError('mediablock: trozo $indice no autentica '
-          '(¿clave mal o bloque alterado?): $e');
-    }
+    return ShakeXorMolde.xorChunk(
+      key: claveArchivo,
+      salt: sal,
+      fileIndex: fileIndex,
+      chunkIndex: indice,
+      input: paquete,
+    );
   }
 
   static int claroDe(int indice, int tamano, int trozo) {
@@ -283,17 +269,19 @@ class Duro {
 
   static Future<Uint8List> descifrarRango({
     required Uint8List claveArchivo,
+    required Uint8List sal,
     required RangoCrudo rango,
   }) async {
-    if (rango.modo != 'gcm-c') {
-      throw StateError(
-          'mediablock: modo ${rango.modo} no soportado (solo gcm-c)');
+    if (rango.modo != ShakeXorMolde.marker) {
+      throw StateError('mediablock: modo ${rango.modo} no soportado');
     }
     final fuera = <int>[];
     for (final p in rango.paquetes) {
       final claro = await descifrarTrozo(
         claveArchivo: claveArchivo,
+        sal: sal,
         indice: p.indice,
+        fileIndex: rango.fileIndex,
         paquete: p.bytes,
       );
       final iniTrozo = p.indice * rango.trozo;
@@ -341,7 +329,9 @@ Future<int> _cifrarArchivoADisco(Map<String, Object?> m) async {
       if (trozo.isEmpty) break;
       final paquete = await Duro.cifrarTrozo(
         claveArchivo: m['clave'] as Uint8List,
+        sal: m['sal'] as Uint8List,
         indice: indice,
+        fileIndex: m['fileIndex'] as int,
         claro: trozo,
       );
       archivoSalida.writeFromSync(paquete);
@@ -372,9 +362,11 @@ Future<Uint8List> _descifrarHilo(Map<String, Object?> m) async {
   ];
   return Duro.descifrarRango(
     claveArchivo: m['clave'] as Uint8List,
+    sal: m['sal'] as Uint8List,
     rango: RangoCrudo(
       modo: m['modo'] as String,
       archivo: m['archivo'] as String,
+      fileIndex: m['fileIndex'] as int,
       desde: m['desde'] as int,
       hasta: m['hasta'] as int,
       trozo: m['trozo'] as int,
@@ -403,6 +395,7 @@ class PaqueteCrudo {
 class RangoCrudo {
   final String modo;
   final String archivo;
+  final int fileIndex;
   final int desde;
   final int hasta;
   final int trozo;
@@ -411,6 +404,7 @@ class RangoCrudo {
   RangoCrudo({
     required this.modo,
     required this.archivo,
+    this.fileIndex = 0,
     required this.desde,
     required this.hasta,
     required this.trozo,

@@ -19,9 +19,12 @@ void main() {
     await source.writeAsBytes(sourceBytes, flush: true);
     await destination.create();
     final key = Uint8List.fromList(List<int>.generate(32, (index) => index));
+    final salt = Uint8List.fromList(List<int>.generate(64, (index) => index));
 
     final processed = await Duro.cifrarArchivoADiscoHilo(
       claveArchivo: key,
+      sal: salt,
+      fileIndex: 0,
       trozoClaro: chunkSize,
       origen: source.path,
       destino: destination.path,
@@ -44,7 +47,9 @@ void main() {
         final packet = file.readSync(clearLength + Duro.overhead);
         final clear = await Duro.descifrarTrozo(
           claveArchivo: key,
+          sal: salt,
           indice: chunkIndex,
+          fileIndex: 0,
           paquete: Uint8List.fromList(packet),
         );
         expect(
@@ -69,6 +74,8 @@ void main() {
     expect(
       () => Duro.cifrarArchivoADiscoHilo(
         claveArchivo: Uint8List(32),
+        sal: Uint8List(64),
+        fileIndex: 0,
         trozoClaro: Duro.trozoClaro,
         origen: source.path,
         destino: source.path,

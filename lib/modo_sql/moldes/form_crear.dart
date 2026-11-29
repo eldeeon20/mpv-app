@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../comun/campos.dart';
 import '../media_server/claves_molde_v3.dart';
-import '../media_server/duro.dart';
 
 /// Solo crear molde (carpeta → un solo .mld). La clave vive en Moldes.
 class FormCrear extends StatelessWidget {
@@ -57,21 +56,17 @@ class FormCrear extends StatelessWidget {
         DropdownButtonFormField<String>(
           initialValue: modoCifrado,
           decoration: InputDecoration(
-            labelText: 'Modo de cifrado del molde',
+            labelText: 'Cifrado del molde',
             isDense: true,
             border: OutlineInputBorder(),
             helperText: modoCifrado == ClavesMoldeV3.marker
-                ? 'Argon2id usa 128 MiB de RAM temporal al crear/abrir; no limita el tamaño del molde.'
-                : 'Modo compatible: aplica PBKDF2 a cada archivo.',
+                ? 'SHAKE256 genera el flujo XOR; el manifiesto cifrado guarda los rangos y hashes.'
+                : 'Los moldes nuevos usan SHAKE256-XOR.',
           ),
           items: const [
             DropdownMenuItem(
-              value: Duro.modoV2,
-              child: Text('v2 · compatible (PBKDF2 por archivo)'),
-            ),
-            DropdownMenuItem(
               value: ClavesMoldeV3.marker,
-              child: Text('v3 · Argon2id 128 MiB + claves rápidas por archivo'),
+              child: Text('SHAKE256 · XOR por bloques'),
             ),
           ],
           onChanged: creando
