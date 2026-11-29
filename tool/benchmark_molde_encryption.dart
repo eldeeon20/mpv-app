@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:pr_app/modo_sql/media_server/claves_molde_v3.dart';
 import 'package:pr_app/modo_sql/media_server/duro.dart';
+import 'package:pr_app/modo_sql/media_server/shake_xor_molde.dart';
 
 Future<void> main(List<String> args) async {
   final fileCount = args.isEmpty ? 16 : int.tryParse(args[0]);
@@ -56,7 +57,8 @@ Future<void> main(List<String> args) async {
     stdout.writeln('mode_v3_elapsed_ms=${v3.elapsedMilliseconds}');
     stdout.writeln(
       'v3_vs_v2=${v2.elapsedMicroseconds / v3.elapsedMicroseconds}x '
-      '(includes KDF, AES-GCM, isolates, and disk I/O; excludes previews and SQL)',
+      '(includes KDF, SHAKE256-XOR, isolates, and disk I/O; '
+      'excludes previews and SQL)',
     );
   } finally {
     await root.delete(recursive: true);
@@ -101,6 +103,8 @@ Future<Stopwatch> _encryptMode({
           );
     await Duro.cifrarArchivoADiscoHilo(
       claveArchivo: key,
+      sal: ShakeXorMolde.salDesdeHex(salt),
+      fileIndex: i,
       trozoClaro: Duro.trozoClaro,
       origen: source.path,
       destino: output.path,

@@ -54,6 +54,8 @@ Laurelia y el resto del árbol viejo.
 - **app.db** (`lib/services/app_db.dart`): archivo completo cifrado con
   sqlite3mc **ChaCha20** (`PRAGMA cipher = 'chacha20'`).
 - **MediaBlock**: moldes `.mld` cifrados; la previa AVIF es aparte.
+  El formato SHAKE256-XOR MLDX y sus flujos se documentan en
+  [MEDIABLOCK_MLDX.md](./MEDIABLOCK_MLDX.md).
 
 ## Builds (GitHub Actions, NO local)
 
