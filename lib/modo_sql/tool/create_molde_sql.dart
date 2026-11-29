@@ -474,10 +474,6 @@ class CreateMoldeSql {
             final bytes = previas[i];
             final nombrePrevia = PreviewMolde.entrada(nombreRel, i);
             final fileIndexPrevia = archivosManifiesto.length;
-            final clavePrevia = await Duro.claveEntrada(
-              claveArchivo: claveArchivo,
-              nombreEntrada: nombrePrevia,
-            );
             final tmpP = File(
               '${Directory.systemTemp.path}/prev_'
               '${DateTime.now().microsecondsSinceEpoch}_$i.tmp',
@@ -485,7 +481,7 @@ class CreateMoldeSql {
             try {
               await tmpP.writeAsBytes(bytes, flush: true);
               await Duro.cifrarArchivoADiscoHilo(
-                claveArchivo: clavePrevia,
+                claveArchivo: claveArchivo,
                 passphrase: pass,
                 sal: salBytes,
                 fileIndex: fileIndexPrevia,
@@ -808,13 +804,7 @@ class CreateMoldeSql {
           cache: cache,
           info: infoOk,
           filas: fichas,
-          claveArchivo: infoOk.cifrado == Duro.modoV3 ||
-                  infoOk.cifrado == ClavesMoldeV3.marker
-              ? await Duro.claveEntrada(
-                  claveArchivo: claveOk,
-                  nombreEntrada: p.nombre,
-                )
-              : claveOk,
+          claveArchivo: claveOk,
           log: log,
         ));
       } catch (e) {

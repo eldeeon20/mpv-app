@@ -1,13 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:pr_app/modo_sql/app/claves_app.dart';
+import 'package:pr_app/modo_sql/media_server/base.dart';
 import 'package:pr_app/modo_sql/media_server/claves_molde_v3.dart';
 import 'package:pr_app/modo_sql/media_server/shake_xor_molde.dart';
 import 'package:pr_app/modo_sql/tool/create_molde_sql.dart';
+import 'package:pr_app/modo_sql/preview_molde.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -70,6 +73,18 @@ void main() {
     await sourcesDir.create();
     addTearDown(() => root.delete(recursive: true));
 
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawRect(
+      const ui.Rect.fromLTWH(0, 0, 2, 2),
+      ui.Paint()..color = const ui.Color(0xFFFF0000),
+    );
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(2, 2);
+    final imagePng = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    picture.dispose();
+    expect(imagePng, isNotNull);
+
     const channel = MethodChannel('plugins.flutter.io/path_provider');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -88,6 +103,7 @@ void main() {
     const sqlPassword = 'pass SQL de prueba';
     const moldPassword = 'pass de molde de prueba';
     final expected = <String, List<int>>{
+      'imagen.png': imagePng!.buffer.asUint8List(),
       'uno.txt': List<int>.generate(
         1024 * 1024,
         (index) => 0x41 + index % 26,
@@ -106,7 +122,7 @@ void main() {
         passMolde: moldPassword,
         cifrado: ClavesMoldeV3.marker,
       ),
-      2,
+      4,
     );
 
     final info = await CreateMoldeSql.moldeInfo(
@@ -119,7 +135,7 @@ void main() {
       claveSql: sqlPassword,
       molde: moldName,
     );
-    expect(rows, hasLength(2));
+    expect(rows, hasLength(expected.length));
 
     final ring = await ClavesApp().llaveGlobalMolde();
     final master = await ClavesMoldeV3.derivarMaestra(
@@ -132,13 +148,14 @@ void main() {
       key: master,
       expectedSalt: ShakeXorMolde.salDesdeHex(moldInfo.sal),
     );
-    expect(index, hasLength(2));
+    expect(index, hasLength(expected.length + 1));
     for (var i = 0; i < index.length; i++) {
       final entry = index[i];
       final name = entry['name']! as String;
+      expect(entry['index'], i);
+      if (PreviewMolde.esPrevia(name)) continue;
       final clear = expected[name]!;
       final row = rows.singleWhere((item) => item.nombre == name);
-      expect(entry['index'], i);
       expect(entry['name'], name);
       expect(entry['offset'], row.inicio);
       expect(entry['length'], clear.length);
@@ -159,6 +176,73 @@ void main() {
         entry['sha256'],
       );
     }
+
+    final previewName = PreviewMolde.entrada('imagen.png', 0);
+    final previewEntry =
+        index.singleWhere((entry) => entry['name'] == previewName);
+    final previews = await CreateMoldeSql.previasDe(
+      claveSql: sqlPassword,
+      passMolde: moldPassword,
+      molde: moldName,
+      archivo: 'imagen.png',
+      info: moldInfo,
+    );
+    expect(previews, hasLength(1));
+    expect(
+      await ShakeXorMolde.sha256Bytes(previews.single),
+      previewEntry['sha256'],
+    );
+
+    await expectLater(
+      CreateMoldeSql.pedirRango(
+        claveSql: sqlPassword,
+        passMolde: 'pass equivocada',
+        molde: moldName,
+        archivo: 'uno.txt',
+        desde: 0,
+        hasta: expected['uno.txt']!.length,
+        info: moldInfo,
+        filas: rows,
+      ),
+      throwsA(isA<FormatException>()),
+    );
+
+    final changedSalt = ShakeXorMolde.salDesdeHex(moldInfo.sal);
+    changedSalt[0] ^= 0x80;
+    final changedSaltHex = changedSalt
+        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+        .join();
+    final changedMoldPath = '${root.path}/salt_changed.mld';
+    final changedMoldBytes = await File(moldInfo.ruta).readAsBytes();
+    changedMoldBytes.setRange(
+      ShakeXorMolde.magic.length + 1,
+      ShakeXorMolde.headerLength,
+      changedSalt,
+    );
+    await File(changedMoldPath).writeAsBytes(changedMoldBytes);
+    final changedInfo = MoldeInfo(
+      nombre: moldInfo.nombre,
+      ruta: changedMoldPath,
+      fecha: moldInfo.fecha,
+      total: moldInfo.total,
+      sal: changedSaltHex,
+      cifrado: moldInfo.cifrado,
+      semilla: moldInfo.semilla,
+      hf: moldInfo.hf,
+    );
+    await expectLater(
+      CreateMoldeSql.pedirRango(
+        claveSql: sqlPassword,
+        passMolde: moldPassword,
+        molde: moldName,
+        archivo: 'uno.txt',
+        desde: 0,
+        hasta: expected['uno.txt']!.length,
+        info: changedInfo,
+        filas: rows,
+      ),
+      throwsA(isA<FormatException>()),
+    );
   });
 
   test('a different salt produces a different XOR stream', () {

@@ -5,52 +5,39 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pr_app/modo_sql/media_server/duro.dart';
 
 void main() {
-  test('derives an independent key for each preview entry', () async {
-    final archivoKey = await Duro.claveArchivo(
-      clave: 'molde-password',
-      molde: 'ejemplo',
-      nombre: 'video.mp4',
-      salHex: Duro.nuevaSal(),
-    );
-    final previewKey = await Duro.claveEntrada(
-      claveArchivo: archivoKey,
-      nombreEntrada: '.prev/video.mp4#0',
-    );
-    final otherPreviewKey = await Duro.claveEntrada(
-      claveArchivo: archivoKey,
-      nombreEntrada: '.prev/video.mp4#1',
-    );
+  test('preview entries use the shared key and their manifest indexes',
+      () async {
+    final key = Uint8List.fromList(List.generate(64, (i) => i));
+    final salt = Uint8List.fromList(List.generate(64, (i) => i ^ 0x55));
     final clear = Uint8List.fromList(List.generate(4096, (i) => i & 0xff));
-
-    expect(previewKey, isNot(equals(archivoKey)));
-    expect(previewKey, isNot(equals(otherPreviewKey)));
-
-    final package = await Duro.cifrarTrozo(
-      claveArchivo: previewKey,
+    final file = await Duro.cifrarTrozo(
+      claveArchivo: key,
       passphrase: 'mold-password',
-      sal: Uint8List(64),
+      sal: salt,
       indice: 0,
+      fileIndex: 0,
       claro: clear,
     );
+    final preview = await Duro.cifrarTrozo(
+      claveArchivo: key,
+      passphrase: 'mold-password',
+      sal: salt,
+      indice: 0,
+      fileIndex: 1,
+      claro: clear,
+    );
+
+    expect(preview, isNot(equals(file)));
     expect(
       await Duro.descifrarTrozo(
-        claveArchivo: previewKey,
+        claveArchivo: key,
         passphrase: 'mold-password',
-        sal: Uint8List(64),
+        sal: salt,
         indice: 0,
-        paquete: package,
+        fileIndex: 1,
+        paquete: preview,
       ),
       equals(clear),
-    );
-    expect(
-      await Duro.descifrarTrozo(
-        claveArchivo: archivoKey,
-        passphrase: 'mold-password',
-        sal: Uint8List(64),
-        indice: 0,
-        paquete: package,
-      ),
-      isNot(clear),
     );
   });
 }

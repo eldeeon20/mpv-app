@@ -212,19 +212,6 @@ class Duro {
         }));
   }
 
-  /// Subclave por entrada, para que archivos y previas nunca reutilicen
-  /// la misma pareja clave/nonce aunque ambos empiecen en el bloque cero.
-  static Future<Uint8List> claveEntrada({
-    required Uint8List claveArchivo,
-    required String nombreEntrada,
-  }) async {
-    final mac = await Hmac.sha256().calculateMac(
-      utf8.encode('mediablock-entry|$nombreEntrada'),
-      secretKey: SecretKey(claveArchivo),
-    );
-    return Uint8List.fromList(mac.bytes);
-  }
-
   static Future<Uint8List> cifrarTrozo({
     required Uint8List claveArchivo,
     required String passphrase,
