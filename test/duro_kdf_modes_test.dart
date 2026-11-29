@@ -8,19 +8,32 @@ void main() {
   test('v3 derives stable, distinct per-file keys and salts the XOR stream',
       () async {
     final salt = Duro.nuevaSal();
-    final globalKey = Uint8List.fromList(List<int>.generate(64, (i) => i));
+    final ring = Uint8List.fromList(List<int>.generate(64, (i) => i));
     final master = await ClavesMoldeV3.derivarMaestra(
       clave: 'una clave de prueba suficientemente larga',
-      llaveGlobal: globalKey,
+      anillo: ring,
       salHex: salt,
     );
     final otherMaster = await ClavesMoldeV3.derivarMaestra(
       clave: 'una clave de prueba suficientemente larga',
-      llaveGlobal: Uint8List.fromList(List<int>.generate(64, (i) => i + 1)),
+      anillo: Uint8List.fromList(List<int>.generate(64, (i) => i + 1)),
       salHex: salt,
     );
+    final otherPassMaster = await ClavesMoldeV3.derivarMaestra(
+      clave: 'otra pass de molde',
+      anillo: ring,
+      salHex: salt,
+    );
+    final otherSaltMaster = await ClavesMoldeV3.derivarMaestra(
+      clave: 'una clave de prueba suficientemente larga',
+      anillo: ring,
+      salHex: Duro.nuevaSal(),
+    );
     expect(master, hasLength(64));
+    expect(master, hasLength(ring.length));
     expect(otherMaster, isNot(master));
+    expect(otherPassMaster, isNot(master));
+    expect(otherSaltMaster, isNot(master));
     final first = await ClavesMoldeV3.derivarArchivo(
       claveMaestra: master,
       molde: 'molde',
@@ -59,6 +72,7 @@ void main() {
     final saltBytes = Uint8List.fromList(List<int>.generate(64, (i) => i));
     final packet = await Duro.cifrarTrozo(
       claveArchivo: first,
+      passphrase: 'pass molde',
       sal: saltBytes,
       indice: 0,
       claro: clear,
@@ -66,6 +80,7 @@ void main() {
     expect(
       await Duro.descifrarTrozo(
         claveArchivo: first,
+        passphrase: 'pass molde',
         sal: saltBytes,
         indice: 0,
         paquete: packet,
@@ -77,6 +92,7 @@ void main() {
     expect(
       await Duro.descifrarTrozo(
         claveArchivo: first,
+        passphrase: 'pass molde',
         sal: alteredSalt,
         indice: 0,
         paquete: packet,

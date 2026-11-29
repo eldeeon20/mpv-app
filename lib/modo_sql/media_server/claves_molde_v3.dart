@@ -14,22 +14,22 @@ class ClavesMoldeV3 {
 
   static Future<Uint8List> derivarMaestra({
     required String clave,
-    required Uint8List llaveGlobal,
+    required Uint8List anillo,
     required String salHex,
   }) {
     if (clave.isEmpty) {
       throw ArgumentError('mediablock: clave vacía');
     }
-    if (llaveGlobal.length < 32) {
+    if (anillo.length < 64 || anillo.length > 1024) {
       throw ArgumentError.value(
-        llaveGlobal.length,
-        'llaveGlobal',
-        'debe tener al menos 32 bytes',
+        anillo.length,
+        'anillo',
+        'el anillo debe medir entre 64 y 1024 bytes',
       );
     }
     return Isolate.run(() => _derivarMaestra({
           'clave': clave,
-          'llaveGlobal': Uint8List.fromList(llaveGlobal),
+          'anillo': Uint8List.fromList(anillo),
           'sal': _salBytes(salHex),
         }));
   }
@@ -77,18 +77,18 @@ List<int> _salBytes(String salHex) {
 
 Future<Uint8List> _derivarMaestra(Map<String, Object?> message) async {
   final pass = utf8.encode(message['clave'] as String);
-  final globalKey = message['llaveGlobal'] as Uint8List;
+  final ring = message['anillo'] as Uint8List;
   final salt = (message['sal'] as List).cast<int>();
   final input = BytesBuilder(copy: false)
     ..add(utf8.encode('mediablock-master-v3\u0000'))
     ..add(_lengthPrefix(pass.length))
     ..add(pass)
-    ..add(_lengthPrefix(globalKey.length))
-    ..add(globalKey)
+    ..add(_lengthPrefix(ring.length))
+    ..add(ring)
     ..add(_lengthPrefix(salt.length))
     ..add(salt);
   final seed = input.takeBytes();
-  final master = Uint8List(64);
+  final master = Uint8List(ring.length);
   final shake = SHAKEDigest(256)..update(seed, 0, seed.length);
   shake.doFinalRange(master, 0, master.length);
   return master;

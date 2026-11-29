@@ -20,9 +20,11 @@ void main() {
     await destination.create();
     final key = Uint8List.fromList(List<int>.generate(32, (index) => index));
     final salt = Uint8List.fromList(List<int>.generate(64, (index) => index));
+    const passphrase = 'mold-password';
 
     final processed = await Duro.cifrarArchivoADiscoHilo(
       claveArchivo: key,
+      passphrase: passphrase,
       sal: salt,
       fileIndex: 0,
       trozoClaro: chunkSize,
@@ -47,6 +49,7 @@ void main() {
         final packet = file.readSync(clearLength + Duro.overhead);
         final clear = await Duro.descifrarTrozo(
           claveArchivo: key,
+          passphrase: passphrase,
           sal: salt,
           indice: chunkIndex,
           chunkSize: chunkSize,
@@ -75,6 +78,7 @@ void main() {
     expect(
       () => Duro.cifrarArchivoADiscoHilo(
         claveArchivo: Uint8List(32),
+        passphrase: 'mold-password',
         sal: Uint8List(64),
         fileIndex: 0,
         trozoClaro: Duro.trozoClaro,

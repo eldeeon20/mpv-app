@@ -81,6 +81,7 @@ Future<Uint8List> _deriveKeyInIsolate(
   final phraseBytes = utf8.encode(palabraClave);
   final input = BytesBuilder(copy: false)
     ..add(utf8.encode('shake-argon-v1\u0000'))
+    ..add(_lengthPrefix(bits ~/ 8))
     ..add(_lengthPrefix(passBytes.length))
     ..add(passBytes)
     ..add(_lengthPrefix(phraseBytes.length))
@@ -97,6 +98,7 @@ Future<Uint8List> _deriveAppGlobalKeyInIsolate(
   final contextBytes = utf8.encode(context);
   final input = BytesBuilder(copy: false)
     ..add(utf8.encode('shake-argon-app-global-v1\u0000'))
+    ..add(_lengthPrefix(bits ~/ 8))
     ..add(_lengthPrefix(appMasterKey.length))
     ..add(appMasterKey)
     ..add(_lengthPrefix(contextBytes.length))

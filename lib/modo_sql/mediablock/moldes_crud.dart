@@ -33,6 +33,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         nombre: nombre,
         origenDir: _carpetaCtrl.text.trim(),
         clave: _clave,
+        passMolde: _passMoldeCtrl.text,
         tags: tags,
         cifrado: _modoCifradoCrear,
         passIndice: await _passIndice(),
@@ -222,7 +223,8 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           final candidatos = <String>[];
           try {
             final carpeta = await MediaBase.carpetaMoldes();
-            candidatos.add('${carpeta.path}${Platform.pathSeparator}$nombre.mld');
+            candidatos
+                .add('${carpeta.path}${Platform.pathSeparator}$nombre.mld');
           } catch (_) {}
           final dirCfg = _carpetaCtrl.text.trim();
           if (dirCfg.isNotEmpty) {

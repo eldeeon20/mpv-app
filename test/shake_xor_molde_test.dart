@@ -85,7 +85,8 @@ void main() {
     });
 
     const moldName = 'roundtrip';
-    const moldPassword = 'pass de prueba';
+    const sqlPassword = 'pass SQL de prueba';
+    const moldPassword = 'pass de molde de prueba';
     final expected = <String, List<int>>{
       'uno.txt': List<int>.generate(
         1024 * 1024,
@@ -101,28 +102,29 @@ void main() {
       await CreateMoldeSql.crear(
         nombre: moldName,
         origenDir: sourcesDir.path,
-        clave: moldPassword,
+        clave: sqlPassword,
+        passMolde: moldPassword,
         cifrado: ClavesMoldeV3.marker,
       ),
       2,
     );
 
     final info = await CreateMoldeSql.moldeInfo(
-      claveSql: moldPassword,
+      claveSql: sqlPassword,
       molde: moldName,
     );
     expect(info, isNotNull);
     final moldInfo = info!;
     final rows = await CreateMoldeSql.filasDe(
-      claveSql: moldPassword,
+      claveSql: sqlPassword,
       molde: moldName,
     );
     expect(rows, hasLength(2));
 
-    final globalKey = await ClavesApp().llaveGlobalMolde();
+    final ring = await ClavesApp().llaveGlobalMolde();
     final master = await ClavesMoldeV3.derivarMaestra(
       clave: moldPassword,
-      llaveGlobal: globalKey,
+      anillo: ring,
       salHex: moldInfo.sal,
     );
     final index = await ShakeXorMolde.leerManifiestoArchivo(
@@ -142,7 +144,8 @@ void main() {
       expect(entry['length'], clear.length);
       expect(entry['sha256'], await ShakeXorMolde.sha256Bytes(clear));
       final decrypted = await CreateMoldeSql.pedirRango(
-        claveSql: moldPassword,
+        claveSql: sqlPassword,
+        passMolde: moldPassword,
         molde: moldName,
         archivo: name,
         desde: 0,
@@ -164,6 +167,7 @@ void main() {
     final plain = Uint8List.fromList([1, 2, 3, 4, 5]);
     final encrypted = ShakeXorMolde.xorChunk(
       key: key,
+      passphrase: 'pass molde',
       salt: salt,
       fileIndex: 7,
       chunkIndex: 0,
@@ -173,6 +177,7 @@ void main() {
     changedSalt[0] ^= 0x80;
     final wrong = ShakeXorMolde.xorChunk(
       key: key,
+      passphrase: 'pass molde',
       salt: changedSalt,
       fileIndex: 7,
       chunkIndex: 0,
@@ -182,12 +187,37 @@ void main() {
     expect(wrong, isNot(equals(plain)));
   });
 
+  test('the mold passphrase is part of the continuous file stream seed', () {
+    final key = Uint8List.fromList(List<int>.generate(64, (index) => index));
+    final salt = ShakeXorMolde.nuevaSal();
+    final plain = Uint8List.fromList([1, 2, 3, 4, 5]);
+    final encrypted = ShakeXorMolde.xorChunk(
+      key: key,
+      passphrase: 'correct mold pass',
+      salt: salt,
+      fileIndex: 7,
+      chunkIndex: 0,
+      input: plain,
+    );
+    final wrongPass = ShakeXorMolde.xorChunk(
+      key: key,
+      passphrase: 'different mold pass',
+      salt: salt,
+      fileIndex: 7,
+      chunkIndex: 0,
+      input: encrypted,
+    );
+
+    expect(wrongPass, isNot(equals(plain)));
+  });
+
   test('each manifest file index selects a distinct XOR stream', () {
     final key = Uint8List.fromList(List<int>.generate(64, (index) => index));
     final salt = ShakeXorMolde.nuevaSal();
     final plain = Uint8List.fromList([1, 2, 3, 4, 5]);
     final first = ShakeXorMolde.xorChunk(
       key: key,
+      passphrase: 'pass molde',
       salt: salt,
       fileIndex: 0,
       chunkIndex: 0,
@@ -195,6 +225,7 @@ void main() {
     );
     final second = ShakeXorMolde.xorChunk(
       key: key,
+      passphrase: 'pass molde',
       salt: salt,
       fileIndex: 1,
       chunkIndex: 0,
@@ -215,12 +246,14 @@ void main() {
       key: key,
       salt: salt,
       fileIndex: fileIndex,
+      passphrase: 'pass molde',
     ).xorNext(clear, chunkIndex: 0);
 
     final stream = ShakeXorMolde.iniciarFlujoArchivo(
       key: key,
       salt: salt,
       fileIndex: fileIndex,
+      passphrase: 'pass molde',
     );
     final encryptedChunks = BytesBuilder(copy: false);
     var chunkIndex = 0;
@@ -242,6 +275,7 @@ void main() {
     expect(
       ShakeXorMolde.xorChunk(
         key: key,
+        passphrase: 'pass molde',
         salt: salt,
         fileIndex: fileIndex,
         chunkIndex: 1,

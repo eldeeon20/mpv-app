@@ -14,7 +14,7 @@ import '../media_server/shake_xor_molde.dart';
 import '../preview_molde.dart';
 
 /// HERRAMIENTA (una vez): crea `.mld` + índice en TU sql.
-/// Clave ÚNICA: abre tu SQL y deriva el molde.
+/// SQL pass opens the local database; mold pass derives the MLDX keys.
 class CreateMoldeSql {
   CreateMoldeSql._();
 
@@ -53,17 +53,24 @@ class CreateMoldeSql {
   static final Map<String, Uint8List> _memoClaves = {};
   static final Map<String, Uint8List> _memoClavesMaestrasV3 = {};
   static final Map<String, List<Map<String, Object?>>> _memoManifiestos = {};
+  static final Map<String, String> _passMoldesSesion = {};
+
+  static void recordarPassMolde(String molde, String pass) {
+    if (pass.isEmpty) {
+      _passMoldesSesion.remove(molde);
+    } else {
+      _passMoldesSesion[molde] = pass;
+    }
+  }
 
   static String _k(String claveSql, String molde) => '$claveSql\x00$molde';
 
-  static Future<Uint8List> _derivarMaestraMolde(
-    String pass,
-    String salHex,
-  ) async {
-    final appKey = await ClavesApp().llaveGlobalMolde();
+  static Future<Uint8List> _derivarMaestraMolde(String pass, String salHex,
+      {int? bitsAnillo}) async {
+    final appKey = await ClavesApp().llaveGlobalMolde(bits: bitsAnillo);
     return ClavesMoldeV3.derivarMaestra(
       clave: pass,
-      llaveGlobal: appKey,
+      anillo: appKey,
       salHex: salHex,
     );
   }
@@ -76,25 +83,29 @@ class CreateMoldeSql {
     _memoClaves.removeWhere((k, _) => k.contains('\x00$molde\x00'));
     _memoClavesMaestrasV3.removeWhere((k, _) => k.contains('\x00$molde\x00'));
     _memoManifiestos.removeWhere((k, _) => k.contains('\x00$molde\x00'));
+    _passMoldesSesion.remove(molde);
   }
 
   /// Clave de archivo memoizada según el KDF versionado del molde.
   static Future<Uint8List> claveDe({
     required String claveSql,
+    String? passMolde,
     required String molde,
     required String archivo,
     required String salHex,
     String cifrado = Duro.modoV3,
   }) async {
-    final k = '${_k(claveSql, molde)}\x00$archivo\x00$salHex\x00$cifrado';
+    final pass = passMolde ?? _passMoldesSesion[molde] ?? claveSql;
+    final k =
+        '${_k(claveSql, molde)}\x00$pass\x00$archivo\x00$salHex\x00$cifrado';
     final ya = _memoClaves[k];
     if (ya != null) return ya;
     late final Uint8List c;
     if (cifrado == ClavesMoldeV3.marker) {
-      final masterKey = '${_k(claveSql, molde)}\x00$salHex';
+      final masterKey = '${_k(pass, molde)}\x00$salHex';
       var master = _memoClavesMaestrasV3[masterKey];
       if (master == null) {
-        master = await _derivarMaestraMolde(claveSql, salHex);
+        master = await _derivarMaestraMolde(pass, salHex);
         if (_memoClavesMaestrasV3.length >= 16) {
           _memoClavesMaestrasV3.clear();
         }
@@ -108,7 +119,7 @@ class CreateMoldeSql {
       );
     } else {
       c = await Duro.claveArchivoHilo(
-        clave: claveSql,
+        clave: pass,
         molde: molde,
         nombre: archivo,
         salHex: salHex,
@@ -120,14 +131,14 @@ class CreateMoldeSql {
   }
 
   static Future<List<Map<String, Object?>>> _manifiestoDe({
-    required String claveSql,
+    required String passMolde,
     required MoldeInfo info,
   }) async {
-    final memoKey = '${_k(claveSql, info.nombre)}\x00${info.sal}';
+    final memoKey = '${_k(passMolde, info.nombre)}\x00${info.sal}';
     final cached = _memoManifiestos[memoKey];
     if (cached != null) return cached;
 
-    final master = await _derivarMaestraMolde(claveSql, info.sal);
+    final master = await _derivarMaestraMolde(passMolde, info.sal);
     late final List<Map<String, Object?>> files;
     if (!info.ruta.startsWith('hf://') && await File(info.ruta).exists()) {
       files = await ShakeXorMolde.leerManifiestoArchivo(
@@ -297,6 +308,8 @@ class CreateMoldeSql {
     required String nombre,
     required String origenDir,
     required String clave,
+    String? passMolde,
+    int? bitsAnillo,
     List<String> tags = const [],
     Map<String, List<String>>? tagsPorArchivo,
     int trozoClaro = Duro.trozoClaro,
@@ -310,6 +323,10 @@ class CreateMoldeSql {
     MediaBase.exigirNombre('molde', nombre);
     if (clave.isEmpty) {
       throw ArgumentError('mediablock: la clave no puede vacía');
+    }
+    final pass = passMolde ?? clave;
+    if (pass.isEmpty) {
+      throw ArgumentError('mediablock: la pass del molde no puede estar vacía');
     }
     if (trozoClaro <= 0) {
       throw ArgumentError('mediablock: trozoClaro debe ser > 0');
@@ -369,13 +386,13 @@ class CreateMoldeSql {
     final reloj = Stopwatch()..start();
     log?.call('⏱ inicio ${iniciado.toIso8601String()} · cifrado $cifrado');
     final claveMaestraV3 = cifrado == ClavesMoldeV3.marker
-        ? await _derivarMaestraMolde(clave, sal)
+        ? await _derivarMaestraMolde(pass, sal, bitsAnillo: bitsAnillo)
         : null;
     if (claveMaestraV3 != null) {
       if (_memoClavesMaestrasV3.length >= 16) {
         _memoClavesMaestrasV3.clear();
       }
-      _memoClavesMaestrasV3['${_k(clave, nombre)}\x00$sal'] = claveMaestraV3;
+      _memoClavesMaestrasV3['${_k(pass, nombre)}\x00$sal'] = claveMaestraV3;
     }
     var offset = ShakeXorMolde.headerLength;
     final filas = <Map<String, Object?>>[];
@@ -402,7 +419,7 @@ class CreateMoldeSql {
         final fecha = (await f.lastModified()).millisecondsSinceEpoch;
         final claveArchivo = claveMaestraV3 == null
             ? await Duro.claveArchivoHilo(
-                clave: clave,
+                clave: pass,
                 molde: nombre,
                 nombre: nombreRel,
                 salHex: sal,
@@ -415,6 +432,7 @@ class CreateMoldeSql {
               );
         await Duro.cifrarArchivoADiscoHilo(
           claveArchivo: claveArchivo,
+          passphrase: pass,
           sal: salBytes,
           fileIndex: fileIndex,
           trozoClaro: trozoClaro,
@@ -468,6 +486,7 @@ class CreateMoldeSql {
               await tmpP.writeAsBytes(bytes, flush: true);
               await Duro.cifrarArchivoADiscoHilo(
                 claveArchivo: clavePrevia,
+                passphrase: pass,
                 sal: salBytes,
                 fileIndex: fileIndexPrevia,
                 trozoClaro: trozoClaro,
@@ -578,10 +597,11 @@ class CreateMoldeSql {
           n: hechoN,
           total: hechoTotal,
           sal: sal,
-          passMolde: clave,
+          passMolde: pass,
           hashMld: hashMld,
         );
       }
+      recordarPassMolde(nombre, pass);
       reloj.stop();
       log?.call('⏱ fin ${DateTime.now().toIso8601String()} · '
           '${reloj.elapsedMilliseconds} ms · modo $cifrado');
@@ -735,6 +755,7 @@ class CreateMoldeSql {
   /// previas (moldes viejos: previa al vuelo).
   static Future<List<Uint8List>> previasDe({
     required String claveSql,
+    String? passMolde,
     required String molde,
     required String archivo,
     TrozoCache? cache,
@@ -742,6 +763,7 @@ class CreateMoldeSql {
     bool soloPrimero = false,
     void Function(String s)? log,
   }) async {
+    final pass = passMolde ?? _passMoldesSesion[molde] ?? claveSql;
     final esc = archivo
         .replaceAll('\\', '\\\\')
         .replaceAll('%', '\\%')
@@ -765,6 +787,7 @@ class CreateMoldeSql {
     if (infoOk == null) return [];
     final claveOk = await claveDe(
       claveSql: claveSql,
+      passMolde: pass,
       molde: molde,
       archivo: archivo,
       salHex: infoOk.sal,
@@ -777,6 +800,7 @@ class CreateMoldeSql {
       try {
         fuera.add(await pedirRango(
           claveSql: claveSql,
+          passMolde: pass,
           molde: molde,
           archivo: p.nombre,
           desde: 0,
@@ -924,6 +948,7 @@ class CreateMoldeSql {
   /// evitan re-abrir la SQL y re-derivar PBKDF2 por pedido.
   static Future<Uint8List> pedirRango({
     required String claveSql,
+    String? passMolde,
     required String molde,
     required String archivo,
     required int desde,
@@ -934,6 +959,7 @@ class CreateMoldeSql {
     Uint8List? claveArchivo,
     void Function(String s)? log,
   }) async {
+    final pass = passMolde ?? _passMoldesSesion[molde] ?? claveSql;
     final k = _k(claveSql, molde);
     var infoOk = info ?? _memoInfo[k];
     infoOk ??= await moldeInfo(claveSql: claveSql, molde: molde);
@@ -959,7 +985,7 @@ class CreateMoldeSql {
     var fileIndex = 0;
     if (infoOk.cifrado == ShakeXorMolde.marker) {
       final files = await _manifiestoDe(
-        claveSql: claveSql,
+        passMolde: pass,
         info: infoOk,
       );
       final matches = files.where((item) => item['name'] == archivo);
@@ -1001,6 +1027,7 @@ class CreateMoldeSql {
     final claveOk = claveArchivo ??
         await claveDe(
           claveSql: claveSql,
+          passMolde: pass,
           molde: molde,
           archivo: archivo,
           salHex: infoOk.sal,
@@ -1083,6 +1110,7 @@ class CreateMoldeSql {
     try {
       final clear = await Duro.descifrarRangoHilo(
         claveArchivo: claveOk,
+        passphrase: pass,
         sal: ShakeXorMolde.salDesdeHex(infoOk.sal),
         rango: RangoCrudo(
           modo: ShakeXorMolde.marker,

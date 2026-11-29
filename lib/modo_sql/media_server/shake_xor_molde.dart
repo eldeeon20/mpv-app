@@ -58,8 +58,12 @@ class ShakeXorMolde {
     required Uint8List key,
     required Uint8List salt,
     required int fileIndex,
+    required String passphrase,
   }) {
     _validarKeySalt(key, salt);
+    if (passphrase.isEmpty) {
+      throw ArgumentError('La pass del molde no puede estar vacía');
+    }
     if (fileIndex < 0) {
       throw ArgumentError('Índice de archivo MLDX negativo');
     }
@@ -68,6 +72,7 @@ class ShakeXorMolde {
       salt: salt,
       domain: 'mldx-file-stream-v3',
       indexes: [fileIndex],
+      passphrase: passphrase,
     );
     final digest = SHAKEDigest(256)..update(seed, 0, seed.length);
     return ShakeXorFileStream._(digest);
@@ -80,6 +85,7 @@ class ShakeXorMolde {
     required Uint8List salt,
     required int fileIndex,
     required int chunkIndex,
+    required String passphrase,
     int chunkSize = 64 * 1024,
     required Uint8List input,
   }) {
@@ -90,6 +96,7 @@ class ShakeXorMolde {
       key: key,
       salt: salt,
       fileIndex: fileIndex,
+      passphrase: passphrase,
     );
     stream.seekToChunk(chunkIndex, chunkSize);
     return stream.xorNext(input, chunkIndex: chunkIndex);
@@ -314,13 +321,20 @@ class ShakeXorMolde {
     required Uint8List salt,
     required String domain,
     List<int> indexes = const [],
+    String? passphrase,
   }) {
     final builder = BytesBuilder(copy: false)
       ..add(utf8.encode(domain))
       ..add([0])
       ..add(_length(key.length))
-      ..add(key)
-      ..add(salt);
+      ..add(key);
+    if (passphrase != null) {
+      final passBytes = utf8.encode(passphrase);
+      builder
+        ..add(_length(passBytes.length))
+        ..add(passBytes);
+    }
+    builder.add(salt);
     for (final index in indexes) {
       final bytes = Uint8List(8);
       ByteData.sublistView(bytes).setUint64(0, index, Endian.big);

@@ -36,7 +36,7 @@ class Duro {
     return out;
   }
 
-  /// Clave de 32 bytes. [clave] = LA MISMA que abre tu SQL.
+  /// Legacy PBKDF2 key from the mold pass; it is unrelated to the SQL pass.
   static Future<Uint8List> claveArchivo({
     required String clave,
     required String molde,
@@ -79,6 +79,7 @@ class Duro {
   /// La memoria usada queda limitada a un trozo claro y uno cifrado.
   static Future<int> cifrarArchivoADiscoHilo({
     required Uint8List claveArchivo,
+    required String passphrase,
     required Uint8List sal,
     required int fileIndex,
     required int trozoClaro,
@@ -96,6 +97,7 @@ class Duro {
     }
     return Isolate.run(() => _cifrarArchivoADisco({
           'clave': claveArchivo,
+          'passphrase': passphrase,
           'sal': sal,
           'fileIndex': fileIndex,
           'trozo': trozoClaro,
@@ -108,11 +110,13 @@ class Duro {
   /// Descifra un rango en HILO aparte para no bloquear el hilo UI.
   static Future<Uint8List> descifrarRangoHilo({
     required Uint8List claveArchivo,
+    required String passphrase,
     required Uint8List sal,
     required RangoCrudo rango,
   }) {
     return Isolate.run(() => _descifrarHilo({
           'clave': claveArchivo,
+          'passphrase': passphrase,
           'sal': sal,
           'fileIndex': rango.fileIndex,
           'modo': rango.modo,
@@ -223,6 +227,7 @@ class Duro {
 
   static Future<Uint8List> cifrarTrozo({
     required Uint8List claveArchivo,
+    required String passphrase,
     required Uint8List sal,
     required int indice,
     int chunkSize = trozoClaro,
@@ -231,6 +236,7 @@ class Duro {
   }) async {
     return ShakeXorMolde.xorChunk(
       key: claveArchivo,
+      passphrase: passphrase,
       salt: sal,
       fileIndex: fileIndex,
       chunkIndex: indice,
@@ -241,6 +247,7 @@ class Duro {
 
   static Future<Uint8List> descifrarTrozo({
     required Uint8List claveArchivo,
+    required String passphrase,
     required Uint8List sal,
     required int indice,
     int chunkSize = trozoClaro,
@@ -249,6 +256,7 @@ class Duro {
   }) async {
     return ShakeXorMolde.xorChunk(
       key: claveArchivo,
+      passphrase: passphrase,
       salt: sal,
       fileIndex: fileIndex,
       chunkIndex: indice,
@@ -274,6 +282,7 @@ class Duro {
 
   static Future<Uint8List> descifrarRango({
     required Uint8List claveArchivo,
+    required String passphrase,
     required Uint8List sal,
     required RangoCrudo rango,
   }) async {
@@ -284,6 +293,7 @@ class Duro {
       key: claveArchivo,
       salt: sal,
       fileIndex: rango.fileIndex,
+      passphrase: passphrase,
     );
     if (rango.paquetes.isNotEmpty) {
       final firstIndex = rango.paquetes.first.indice;
@@ -341,6 +351,7 @@ Future<int> _cifrarArchivoADisco(Map<String, Object?> m) async {
       key: m['clave'] as Uint8List,
       salt: m['sal'] as Uint8List,
       fileIndex: m['fileIndex'] as int,
+      passphrase: m['passphrase'] as String,
     );
     var indice = 0;
     while (true) {
@@ -375,6 +386,7 @@ Future<Uint8List> _descifrarHilo(Map<String, Object?> m) async {
   ];
   return Duro.descifrarRango(
     claveArchivo: m['clave'] as Uint8List,
+    passphrase: m['passphrase'] as String,
     sal: m['sal'] as Uint8List,
     rango: RangoCrudo(
       modo: m['modo'] as String,

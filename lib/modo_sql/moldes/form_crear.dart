@@ -8,6 +8,7 @@ class FormCrear extends StatelessWidget {
   final TextEditingController nombre;
   final TextEditingController carpeta;
   final TextEditingController clave;
+  final TextEditingController passMolde;
   final TextEditingController tags;
   final String modoCifrado;
 
@@ -25,6 +26,7 @@ class FormCrear extends StatelessWidget {
     required this.nombre,
     required this.carpeta,
     required this.clave,
+    required this.passMolde,
     required this.tags,
     required this.modoCifrado,
     required this.carpetaIndice,
@@ -51,7 +53,9 @@ class FormCrear extends StatelessWidget {
           FilledButton.tonal(onPressed: onElegir, child: const Text('Elegir…')),
         ]),
         const SizedBox(height: 6),
-        campoTexto(clave, 'clave ÚNICA (tu SQL + molde)', oculto: true),
+        campoTexto(clave, 'contraseña del SQL', oculto: true),
+        const SizedBox(height: 6),
+        campoTexto(passMolde, 'pass propia del molde', oculto: true),
         const SizedBox(height: 6),
         DropdownButtonFormField<String>(
           initialValue: modoCifrado,

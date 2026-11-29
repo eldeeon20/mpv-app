@@ -75,12 +75,13 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   /// Controller propio (el DefaultTabController.of con el contexto del
   /// State daba null y reventaba al crear: "Null check operator…").
   late final TabController _tabs;
-  // Crear molde (clave ÚNICA: abre tu SQL y deriva el molde).
+  // SQL and mold credentials are independent.
   final _nombreCtrl = TextEditingController();
   final _carpetaCtrl = TextEditingController();
   // Carpeta DESTINO en el índice (el molde nace anidado ahí).
   final _carpetaIndiceCtrl = TextEditingController();
   final _claveCtrl = TextEditingController();
+  final _passMoldeCtrl = TextEditingController();
   final _tagsCtrl = TextEditingController();
   String _modoCifradoCrear = ClavesMoldeV3.marker;
   bool _creando = false;
@@ -215,6 +216,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     _carpetaCtrl.dispose();
     _carpetaIndiceCtrl.dispose();
     _claveCtrl.dispose();
+    _passMoldeCtrl.dispose();
     _tagsCtrl.dispose();
     _filtroMoldesCtrl.dispose();
     _adminScrollCtrl.dispose();
@@ -836,6 +838,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
       nombre: _nombreCtrl,
       carpeta: _carpetaCtrl,
       clave: _claveCtrl,
+      passMolde: _passMoldeCtrl,
       tags: _tagsCtrl,
       modoCifrado: _modoCifradoCrear,
       onModoCifradoChanged: (value) =>
@@ -867,7 +870,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
       children: [
         campoTexto(_indiceCtrl, 'clave del ÍNDICE (propia)', oculto: true),
         const SizedBox(height: 6),
-        campoTexto(_claveCtrl, 'clave ÚNICA (tu SQL + molde)', oculto: true),
+        campoTexto(_claveCtrl, 'contraseña del SQL', oculto: true),
         CheckboxListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,

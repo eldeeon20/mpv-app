@@ -166,7 +166,7 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
     }
   }
 
-  /// Abre un molde: pass del ÍNDICE → recordada → escrita.
+  /// Abre un molde: SQL pass is independent of the indexed mold pass.
   /// Si vive en la SQL vieja, lo migra a su propia SQL al abrir.
   Future<void> _abrirMolde(String nombre) async {
     if (_infoAbierta?.nombre == nombre) {
@@ -174,25 +174,30 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
       if (mounted && _tabs.index == 3) _tabs.animateTo(0);
       return;
     }
-    var pass = _passPorMolde[nombre] ?? '';
-    if (pass.isEmpty) {
-      pass = await ClavesApp().leer(nombre) ?? '';
+    var passMolde = _passPorMolde[nombre] ?? '';
+    if (passMolde.isEmpty) {
+      passMolde = await ClavesApp().leer(nombre) ?? '';
     }
-    if (pass.isEmpty) pass = _clave;
-    if (pass.isEmpty) {
-      _add('· poné la clave de "$nombre" para abrir');
+    if (passMolde.isEmpty) passMolde = _passMoldeCtrl.text;
+    if (passMolde.isEmpty) passMolde = _clave;
+    if (passMolde.isEmpty) {
+      _add('· poné la pass de molde para abrir "$nombre"');
       return;
     }
-    if (mounted && _clave != pass) {
-      setState(() => _claveCtrl.text = pass);
+    if (_clave.isEmpty) {
+      _add('· poné la contraseña SQL para abrir "$nombre"');
+      return;
     }
+    final passSql = _clave;
+    _passPorMolde[nombre] = passMolde;
+    CreateMoldeSql.recordarPassMolde(nombre, passMolde);
     // Sin SQL local pero con HF: se baja SOLA (por hash, verificada).
     // Por CONTENIDO (¿trae el molde?), no por archivo: aperturas
     // viejas dejan .db locales vacíos que hay que ignorar.
     try {
       final pi = await _passIndice();
       final info =
-          await CreateMoldeSql.moldeInfo(claveSql: pass, molde: nombre);
+          await CreateMoldeSql.moldeInfo(claveSql: passSql, molde: nombre);
       if (info == null) {
         final ent = await Indice.entrada(pass: pi, nombre: nombre);
         final teleMeta = await Indice.manifiestoTelegram(
@@ -235,7 +240,7 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
               );
             }
             final remoteSql = CajaSql();
-            await remoteSql.abrirRuta(downloaded.path, clave: pass);
+            await remoteSql.abrirRuta(downloaded.path, clave: passSql);
             remoteSql.cerrar();
             final rutaAnterior = '${ent?['db_ruta'] ?? ''}';
             final destino = rutaAnterior.isNotEmpty
@@ -272,7 +277,7 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
     }
     try {
       final migro = await CreateMoldeSql.migrarSiHaceFalta(
-        claveSql: pass,
+        claveSql: passSql,
         molde: nombre,
         passIndice: await _passIndice(),
       );
