@@ -110,6 +110,8 @@ void main() {
       ),
       'dos.txt': utf8.encode('segundo archivo con contenido diferente\n'),
     };
+    final sharedGlobalKey = await ClavesApp().llaveGlobalMolde();
+    expect(sharedGlobalKey, hasLength(64));
     for (final entry in expected.entries) {
       await File('${sourcesDir.path}/${entry.key}').writeAsBytes(entry.value);
     }
@@ -124,6 +126,7 @@ void main() {
       ),
       4,
     );
+    expect(await ClavesApp().llaveGlobalMolde(), sharedGlobalKey);
 
     final info = await CreateMoldeSql.moldeInfo(
       claveSql: sqlPassword,
@@ -197,6 +200,54 @@ void main() {
       CreateMoldeSql.pedirRango(
         claveSql: sqlPassword,
         passMolde: 'pass equivocada',
+        molde: moldName,
+        archivo: 'uno.txt',
+        desde: 0,
+        hasta: expected['uno.txt']!.length,
+        info: moldInfo,
+        filas: rows,
+      ),
+      throwsA(isA<FormatException>()),
+    );
+
+    const secondMoldName = 'roundtrip_second';
+    const secondMoldPassword = 'otra pass de molde';
+    expect(
+      await CreateMoldeSql.crear(
+        nombre: secondMoldName,
+        origenDir: sourcesDir.path,
+        clave: sqlPassword,
+        passMolde: secondMoldPassword,
+        cifrado: ClavesMoldeV3.marker,
+      ),
+      4,
+    );
+    expect(await ClavesApp().llaveGlobalMolde(), sharedGlobalKey);
+    final secondInfo = await CreateMoldeSql.moldeInfo(
+      claveSql: sqlPassword,
+      molde: secondMoldName,
+    );
+    expect(secondInfo, isNotNull);
+    expect(secondInfo!.sal, isNot(moldInfo.sal));
+    final secondRows = await CreateMoldeSql.filasDe(
+      claveSql: sqlPassword,
+      molde: secondMoldName,
+    );
+    final secondClear = await CreateMoldeSql.pedirRango(
+      claveSql: sqlPassword,
+      passMolde: secondMoldPassword,
+      molde: secondMoldName,
+      archivo: 'uno.txt',
+      desde: 0,
+      hasta: expected['uno.txt']!.length,
+      info: secondInfo,
+      filas: secondRows,
+    );
+    expect(secondClear, expected['uno.txt']);
+    await expectLater(
+      CreateMoldeSql.pedirRango(
+        claveSql: sqlPassword,
+        passMolde: secondMoldPassword,
         molde: moldName,
         archivo: 'uno.txt',
         desde: 0,

@@ -16,6 +16,19 @@ void main() {
 
     expect(first, hasLength(64));
     expect(second, first);
+
+    final otherPass = await ShakeArgon.deriveKey(
+      passphrase: 'otra passphrase',
+      palabraClave: 'llave global',
+      bits: 512,
+    );
+    final otherKeyword = await ShakeArgon.deriveKey(
+      passphrase: 'passphrase de prueba',
+      palabraClave: 'otra llave global',
+      bits: 512,
+    );
+    expect(otherPass, isNot(first));
+    expect(otherKeyword, isNot(first));
   });
 
   test('rejects sizes outside the supported range or not byte-aligned', () {
