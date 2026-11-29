@@ -16,6 +16,23 @@ class ShakeArgon {
   static const int memoriaKiB = 128 * 1024;
   static const int iteraciones = 2;
 
+  /// Deriva la llave global de la app desde su llave aleatoria local.
+  static Future<Uint8List> deriveAppGlobalKey({
+    required Uint8List appMasterKey,
+    required int bits,
+  }) {
+    if (appMasterKey.length != 32) {
+      throw ArgumentError.value(
+        appMasterKey.length,
+        'appMasterKey',
+        'debe medir 32 bytes',
+      );
+    }
+    _validateBits(bits);
+    final key = Uint8List.fromList(appMasterKey);
+    return Isolate.run(() => _deriveAppGlobalKeyInIsolate(key, bits));
+  }
+
   /// Deriva una llave de [bits] bits. Los mismos valores producen la misma
   /// llave; [bits] debe estar entre 512 y 8192 y ser múltiplo de 8.
   static Future<Uint8List> deriveKey({
@@ -37,6 +54,14 @@ class ShakeArgon {
         'no puede estar vacía',
       );
     }
+    _validateBits(bits);
+
+    return Isolate.run(
+      () => _deriveKeyInIsolate(passphrase, palabraClave, bits),
+    );
+  }
+
+  static void _validateBits(int bits) {
     if (bits < minBits || bits > maxBits || bits % 8 != 0) {
       throw ArgumentError.value(
         bits,
@@ -44,10 +69,6 @@ class ShakeArgon {
         'debe ser múltiplo de 8 entre $minBits y $maxBits',
       );
     }
-
-    return Isolate.run(
-      () => _deriveKeyInIsolate(passphrase, palabraClave, bits),
-    );
   }
 }
 
@@ -65,10 +86,28 @@ Future<Uint8List> _deriveKeyInIsolate(
     ..add(_lengthPrefix(phraseBytes.length))
     ..add(phraseBytes);
 
+  return _deriveFromInput(input.takeBytes(), bits);
+}
+
+Future<Uint8List> _deriveAppGlobalKeyInIsolate(
+  Uint8List appMasterKey,
+  int bits,
+) async {
+  const context = 'mediablock-global-mold-key-v1';
+  final contextBytes = utf8.encode(context);
+  final input = BytesBuilder(copy: false)
+    ..add(utf8.encode('shake-argon-app-global-v1\u0000'))
+    ..add(_lengthPrefix(appMasterKey.length))
+    ..add(appMasterKey)
+    ..add(_lengthPrefix(contextBytes.length))
+    ..add(contextBytes);
+  return _deriveFromInput(input.takeBytes(), bits);
+}
+
+Future<Uint8List> _deriveFromInput(Uint8List shakeInput, int bits) async {
   final material = Uint8List(
     ShakeArgon.shakeSecretLength + ShakeArgon.saltLength,
   );
-  final shakeInput = input.takeBytes();
   final shake = SHAKEDigest(256)..update(shakeInput, 0, shakeInput.length);
   shake.doFinalRange(material, 0, material.length);
 

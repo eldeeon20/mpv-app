@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/test-shake-argon.yml'
       - 'lib/services/shake_argon.dart'
+      - 'lib/modo_sql/app/claves_app.dart'
       - 'test/shake_argon_test.dart'
       - 'test/shake_xor_molde_test.dart'
       - 'test/duro_kdf_modes_test.dart'
@@ -20,6 +21,7 @@ on:
     paths:
       - '.github/workflows/test-shake-argon.yml'
       - 'lib/services/shake_argon.dart'
+      - 'lib/modo_sql/app/claves_app.dart'
       - 'test/shake_argon_test.dart'
       - 'test/shake_xor_molde_test.dart'
       - 'test/duro_kdf_modes_test.dart'

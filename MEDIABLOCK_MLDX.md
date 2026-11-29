@@ -36,24 +36,28 @@ se hacen para cada molde y archivo.
 
 ### 1. Llave global de la app: SHAKE256 y Argon2id, una vez
 
-`ShakeArgon.deriveKey` acepta una passphrase, una palabra clave y un tamaño de
-salida entre 512 y 8192 bits. En la app, `ClavesApp` lo llama una vez al crear
-la llave global:
+`ShakeArgon.deriveKey` ofrece derivación desde passphrase + palabra clave y
+permite elegir la salida entre 512 y 8192 bits. La app no pasa ninguna
+contraseña a ese método para crear su llave global: `ClavesApp` usa
+`deriveAppGlobalKey` con `app_master.key` como bytes de llave:
 
-1. `app_master.key` aporta 32 bytes aleatorios locales. Se codifican en
-   Base64 URL-safe para usarlos como passphrase. La palabra clave fija es
-   `mediablock-global-mold-key-v1`; la salida es de 512 bits.
-2. SHAKE256 recibe el dominio `shake-argon-v1\0`, los dos textos UTF-8 con
-   longitudes de 32 bits big-endian y produce 1088 bytes.
+1. `app_master.key` es una llave aleatoria local de 32 bytes, no es la
+   contraseña del SQL ni la contraseña del molde. El contexto fijo es
+   `mediablock-global-mold-key-v1`; la salida global configurada por la app es
+   de 512 bits.
+2. SHAKE256 recibe el dominio `shake-argon-app-global-v1\0`, la llave de 32
+   bytes y el contexto, cada uno precedido por su longitud de 32 bits
+   big-endian. Produce 1088 bytes.
 3. Los primeros 1024 bytes son la entrada secreta de Argon2id; los 64 bytes
    restantes son su salt interno.
 4. Argon2id usa paralelismo 1, 128 MiB y 2 iteraciones. Produce 64 bytes, que
    se guardan como `global_mold.key` en el directorio privado de la app.
 
-La clase también permite que otros llamadores proporcionen su propia passphrase
-y palabra clave; el flujo de los moldes usa la llave global local guardada por
-`ClavesApp`. Si se pierde `global_mold.key`, la llave no puede recuperarse; si
-también se perdió `app_master.key`, tampoco se puede volver a derivar.
+La contraseña SQL se usa solamente para ChaCha20 del `.db`; la contraseña del
+molde se usa después, junto con `global_mold.key` y el salt, para derivar la
+maestra del molde con SHAKE256. Son datos distintos. Si se pierde
+`global_mold.key`, puede volver a derivarse desde `app_master.key`; si también
+se pierde `app_master.key`, la llave global no puede recuperarse.
 
 ### 2. Maestra de cada molde: SHAKE256, no Argon2id
 

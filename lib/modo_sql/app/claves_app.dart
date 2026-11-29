@@ -57,9 +57,8 @@ class ClavesApp {
       return Uint8List.fromList(bytes);
     }
 
-    final derived = await ShakeArgon.deriveKey(
-      passphrase: base64UrlEncode(await _maestra()),
-      palabraClave: 'mediablock-global-mold-key-v1',
+    final derived = await ShakeArgon.deriveAppGlobalKey(
+      appMasterKey: await _maestra(),
       bits: 512,
     );
     await file.writeAsBytes(derived, flush: true);
