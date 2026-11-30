@@ -18,6 +18,11 @@ subprojects {
 // en cualquier momento de la evaluación).
 subprojects { p ->
     p.pluginManager.withPlugin('com.android.library') {
+        // flutter_avif_android (y otros) vienen con compileSdk viejo y
+        // AGP 9 falla el check de metadata de AAR: alineamos a 36.
+        try {
+            p.android.compileSdk = 36
+        } catch (_) {}
         try {
             p.android.compileOptions.sourceCompatibility =
                 JavaVersion.VERSION_17
