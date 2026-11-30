@@ -182,7 +182,12 @@ jobs:
           find "$HOME/.pub-cache/hosted/pub.dev" -path '*/android/build.gradle' -type f | while read -r f; do
             sed -i -E 's/compileSdk(Version)?[[:space:]]*=?[[:space:]]*[0-9]+/compileSdkVersion 36/g' "$f"
           done
-          echo "compileSdk 36 aplicado a todos los plugins Android"
+          # Módulos Android del propio repo (p. ej. rust_builder/rust_lib_pr_app)
+          find "$GITHUB_WORKSPACE" -path '*/android/build.gradle' -type f -not -path '*/build/*' | while read -r f; do
+            sed -i -E 's/compileSdk(Version)?[[:space:]]*=?[[:space:]]*[0-9]+/compileSdkVersion 36/g' "$f"
+            sed -i -E 's/JavaVersion\.VERSION_1_8/JavaVersion.VERSION_17/g' "$f"
+          done
+          echo "compileSdk 36 aplicado a plugins y módulos Android"
 
       - name: flutter pub get (post-codegen)
         run: flutter pub get
