@@ -1,0 +1,29 @@
+name: benchmark-shake-implementations
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/benchmark-shake-implementations.yml'
+      - 'test/shake_implementations_benchmark_test.dart'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Compare SHAKE256 implementations
+        run: flutter test --reporter expanded test/shake_implementations_benchmark_test.dart

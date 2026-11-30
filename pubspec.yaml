@@ -44,6 +44,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
+  hashlib: ^2.4.4
 
 flutter:
   uses-material-design: true
