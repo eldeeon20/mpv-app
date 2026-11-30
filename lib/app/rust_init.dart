@@ -17,11 +17,7 @@ Future<bool> ensureRust() async {
   if (_rustListo) return true;
 
   if (Platform.isAndroid) {
-    try {
-      DynamicLibrary.open('libc++_shared.so');
-    } catch (e) {
-      debugPrint('libc++_shared.so: $e');
-    }
+    _precargarLibcxxGlobal();
   }
 
   try {
@@ -45,6 +41,41 @@ Future<bool> ensureRust() async {
       }
     }
     return false;
+  }
+}
+
+/// Carga `libc++_shared.so` con `RTLD_GLOBAL` para que sus símbolos
+/// (`_ZTISt12length_error`, etc.) queden visibles cuando después se abre
+/// `librust_lib_pr_app.so`.
+///
+/// `DynamicLibrary.open` usa RTLD_LOCAL: carga la librería pero sus
+/// símbolos no entran al ámbito global, por eso el dlopen de Rust seguía
+/// fallando con "cannot locate symbol".
+void _precargarLibcxxGlobal() {
+  const rtldNow = 0x2;
+  const rtldGlobal = 0x100;
+  try {
+    final libc = DynamicLibrary.open('libc.so');
+    final malloc = libc.lookupFunction<Pointer<Uint8> Function(IntPtr),
+        Pointer<Uint8> Function(int)>('malloc');
+    final libdl = DynamicLibrary.open('libdl.so');
+    final dlopen = libdl.lookupFunction<
+        Pointer<Void> Function(Pointer<Void>, Int32),
+        Pointer<Void> Function(Pointer<Void>, int)>('dlopen');
+
+    const nombre = 'libc++_shared.so';
+    final buf = malloc(nombre.length + 1);
+    for (var i = 0; i < nombre.length; i++) {
+      buf[i] = nombre.codeUnitAt(i);
+    }
+    buf[nombre.length] = 0;
+
+    final handle = dlopen(buf.cast(), rtldNow | rtldGlobal);
+    if (handle == nullptr) {
+      debugPrint('dlopen RTLD_GLOBAL libc++_shared.so devolvió null');
+    }
+  } catch (e) {
+    debugPrint('precarga libc++_shared: $e');
   }
 }
 
