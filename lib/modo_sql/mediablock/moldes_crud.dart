@@ -205,6 +205,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       final vistos = <String>{};
       _moldes = [];
       _passPorMolde.clear();
+      _passSqlPorMolde.clear();
       _entradas.clear();
       _hfInfo.clear();
       _telegramBotMoldes
@@ -263,6 +264,8 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         }
         final pm = '${m['pass'] ?? ''}';
         if (pm.isNotEmpty) _passPorMolde[nombre] = pm;
+        final ps = '${m['pass_sql'] ?? ''}';
+        if (ps.isNotEmpty) _passSqlPorMolde[nombre] = ps;
         _entradas[nombre] = m;
         // Carpeta del índice (anidadas solo-índice).
         // Sanea al leer: cura entradas viejas con `/` inicial.

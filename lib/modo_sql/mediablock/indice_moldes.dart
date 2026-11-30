@@ -52,6 +52,10 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
     final ent = _entradas[nombre];
     final dbCtrl = TextEditingController(text: '${ent?['db_ruta'] ?? ''}');
     final mldCtrl = TextEditingController(text: '${ent?['mld_ruta'] ?? ''}');
+    final passMoldeCtrl = TextEditingController(
+        text: _passPorMolde[nombre] ?? '${ent?['pass'] ?? ''}');
+    final passSqlCtrl = TextEditingController(
+        text: _passSqlPorMolde[nombre] ?? '${ent?['pass_sql'] ?? ''}');
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -79,6 +83,28 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
                   border: OutlineInputBorder(),
                 ),
               ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: passMoldeCtrl,
+                obscureText: true,
+                style: const TextStyle(fontSize: 11),
+                decoration: const InputDecoration(
+                  labelText: 'pass del molde',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: passSqlCtrl,
+                obscureText: true,
+                style: const TextStyle(fontSize: 11),
+                decoration: const InputDecoration(
+                  labelText: 'pass del SQL',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+              ),
             ],
           ),
         ),
@@ -94,9 +120,13 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
     );
     final dbRuta = dbCtrl.text.trim();
     final mldRuta = mldCtrl.text.trim();
+    final passMolde = passMoldeCtrl.text;
+    final passSql = passSqlCtrl.text;
     try {
       dbCtrl.dispose();
       mldCtrl.dispose();
+      passMoldeCtrl.dispose();
+      passSqlCtrl.dispose();
     } catch (_) {}
     if (ok != true) return;
     try {
@@ -105,8 +135,12 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
         nombre: nombre,
         dbRuta: dbRuta,
         mldRuta: mldRuta,
+        passMolde: passMolde,
+        passSql: passSql,
       );
-      _add('✓ rutas de "$nombre" editadas a mano');
+      if (passMolde.isNotEmpty) _passPorMolde[nombre] = passMolde;
+      if (passSql.isNotEmpty) _passSqlPorMolde[nombre] = passSql;
+      _add('✓ rutas y pass de "$nombre" guardadas');
       if (_infoAbierta?.nombre == nombre) {
         await _abrirMolde(nombre);
       } else {
@@ -174,17 +208,38 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
     var passMolde = _passPorMolde[nombre] ?? '';
     if (passMolde.isEmpty) passMolde = _passMoldeCtrl.text;
     if (passMolde.isEmpty) passMolde = _clave;
+    // Última fuente: el índice (la pass quedó guardada al crear/indexar).
+    if (passMolde.isEmpty) {
+      try {
+        final ent =
+            await Indice.entrada(pass: await _passIndice(), nombre: nombre);
+        passMolde = '${ent?['pass'] ?? ''}';
+      } catch (_) {}
+    }
     if (passMolde.isEmpty) {
       _add('· poné la pass de molde para abrir "$nombre"');
       return;
     }
-    if (_clave.isEmpty) {
-      _add('· poné la contraseña SQL para abrir "$nombre"');
-      return;
-    }
-    final passSql = _clave;
+    // Pass del SQL: campo de pantalla, la guardada en el índice o,
+    // si nunca se separó, la misma del molde.
+    var passSql = _clave;
+    if (passSql.isEmpty) passSql = _passSqlPorMolde[nombre] ?? '';
+    if (passSql.isEmpty) passSql = passMolde;
     _passPorMolde[nombre] = passMolde;
     CreateMoldeSql.recordarPassMolde(nombre, passMolde);
+    // Guardar la pass del SQL en el índice para no pedirla otra vez.
+    if (_passSqlPorMolde[nombre] != passSql) {
+      try {
+        await Indice.actualizarRutas(
+          pass: await _passIndice(),
+          nombre: nombre,
+          dbRuta: '',
+          mldRuta: '',
+          passSql: passSql,
+        );
+        _passSqlPorMolde[nombre] = passSql;
+      } catch (_) {}
+    }
     // Sin SQL local pero con HF: se baja SOLA (por hash, verificada).
     // Por CONTENIDO (¿trae el molde?), no por archivo: aperturas
     // viejas dejan .db locales vacíos que hay que ignorar.

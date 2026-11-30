@@ -85,10 +85,19 @@ class Indice {
 
   static void _tabla(Database db) {
     db.execute('CREATE TABLE IF NOT EXISTS indice('
-        'nombre TEXT PRIMARY KEY, sql TEXT, pass TEXT, mld TEXT, '
+        'nombre TEXT PRIMARY KEY, sql TEXT, pass TEXT, pass_sql TEXT, '
+        'mld TEXT, '
         'n INTEGER, total INTEGER, fecha INTEGER, sal TEXT, '
         'hf_repo TEXT, hf_token TEXT, version INTEGER, '
         'hash_mld TEXT, hash_sql TEXT, carpeta TEXT);');
+    // Índices viejos: agregar la pass del SQL sin perder lo que ya hay.
+    final indiceCols = {
+      for (final row in db.select('PRAGMA table_info(indice);'))
+        '${row['name']}': true,
+    };
+    if (!indiceCols.containsKey('pass_sql')) {
+      db.execute('ALTER TABLE indice ADD COLUMN pass_sql TEXT;');
+    }
     // Repo+token PROPIOS del índice (aparte de los moldes). Una sola fila.
     db.execute('CREATE TABLE IF NOT EXISTS indice_hf(repo TEXT, token TEXT);');
     db.execute(
@@ -363,6 +372,7 @@ class Indice {
           'db': sql,
           'db_ruta': sql,
           'pass': '${r['pass'] ?? ''}',
+          'pass_sql': '${r['pass_sql'] ?? ''}',
           'mld_ruta': mld,
           'n': (r['n'] as int?) ?? 0,
           'total': (r['total'] as int?) ?? 0,
@@ -424,6 +434,7 @@ class Indice {
     required int total,
     required String sal,
     String passMolde = '',
+    String passSql = '',
     String hfRepo = '',
     String hfToken = '',
     int version = 0,
@@ -460,13 +471,14 @@ class Indice {
       } catch (_) {}
       caja.db.execute(
         'INSERT OR REPLACE INTO indice'
-        '(nombre, sql, pass, mld, n, total, fecha, sal, '
+        '(nombre, sql, pass, pass_sql, mld, n, total, fecha, sal, '
         'hf_repo, hf_token, version, hash_mld, hash_sql, carpeta) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
         [
           nombre,
           dbRuta,
           passMolde,
+          passSql,
           mldRuta,
           n,
           total,
@@ -957,6 +969,8 @@ class Indice {
     required String nombre,
     required String dbRuta,
     required String mldRuta,
+    String? passMolde,
+    String? passSql,
   }) async {
     final ent = await entrada(pass: pass, nombre: nombre);
     if (ent == null) {
@@ -970,7 +984,8 @@ class Indice {
       n: (ent['n'] as int?) ?? 0,
       total: (ent['total'] as int?) ?? 0,
       sal: '${ent['sal'] ?? ''}',
-      passMolde: '${ent['pass'] ?? ''}',
+      passMolde: passMolde ?? '${ent['pass'] ?? ''}',
+      passSql: passSql ?? '${ent['pass_sql'] ?? ''}',
       hfRepo: '${ent['hf_repo'] ?? ''}',
       hfToken: '${ent['hf_token'] ?? ''}',
       version: (ent['version'] as int?) ?? 0,

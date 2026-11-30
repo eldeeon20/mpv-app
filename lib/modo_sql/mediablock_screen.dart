@@ -319,6 +319,9 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   /// Pass de cada molde según el índice (liviano: qué sql + su pass).
   final Map<String, String> _passPorMolde = {};
 
+  /// Pass del SQL de cada molde, guardada en el índice.
+  final Map<String, String> _passSqlPorMolde = {};
+
   /// Entradas crudas del índice (para el panel admin).
   /// + en HF por molde (repo+versión: lo que ya está subido).
   final Map<String, ({String repo, int version})> _hfInfo = {};

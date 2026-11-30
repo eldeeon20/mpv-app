@@ -791,6 +791,7 @@ class CreateMoldeSql {
           total: hechoTotal,
           sal: sal,
           passMolde: pass,
+          passSql: clave,
           hashMld: hashMld,
         );
       }
