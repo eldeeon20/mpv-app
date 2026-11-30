@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../services/shake_argon.dart';
-import '../app/paleta.dart';
+import '../../app/paleta.dart';
 
 /// Panel para crear la master (anillo) de los moldes.
 /// pass + palabra clave + bits -> ShakeArgon.deriveKey -> global_mold.key.
