@@ -15,6 +15,151 @@ import 'package:pr_app/modo_sql/preview_molde.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('encrypts three text files and stores their encrypted metadata last',
+      () async {
+    final root = await Directory.systemTemp.createTemp('mldx_metadata_last_');
+    final support = Directory('${root.path}/support');
+    final sources = Directory('${root.path}/sources');
+    await support.create();
+    await sources.create();
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getApplicationSupportDirectory') {
+        return support.path;
+      }
+      throw MissingPluginException(
+        'Unexpected path_provider call: ${call.method}',
+      );
+    });
+    addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      await root.delete(recursive: true);
+    });
+
+    const moldName = 'metadata_last';
+    const sqlPassword = 'sql test password';
+    const moldPassword = 'mold test password';
+    final originalFiles = <String, List<int>>{
+      '0.txt': utf8.encode('first payload'),
+      '1.txt': utf8.encode('second payload'),
+      '2.txt': utf8.encode('third payload'),
+    };
+    for (final entry in originalFiles.entries) {
+      await File('${sources.path}/${entry.key}').writeAsBytes(entry.value);
+    }
+
+    expect(
+      await CreateMoldeSql.crear(
+        nombre: moldName,
+        origenDir: sources.path,
+        clave: sqlPassword,
+        passMolde: moldPassword,
+        trozoClaro: 16 * 1024 * 1024,
+        tagsPorArchivo: const {
+          '0.txt': ['gatitos'],
+          '2.txt': ['gatitos'],
+        },
+        cifrado: ShakeXorMolde.marker,
+      ),
+      3,
+    );
+
+    final info = await CreateMoldeSql.moldeInfo(
+      claveSql: sqlPassword,
+      molde: moldName,
+    );
+    expect(info, isNotNull);
+    final mold = info!;
+    final ring = await ClavesApp().llaveGlobalMolde();
+    final metadataKey = await ClavesMoldeV3.derivarClaveMetadatosV4(
+      claveMolde: moldPassword,
+      anillo: ring,
+      salMoldeHex: mold.sal,
+    );
+    final bytes = await File(mold.ruta).readAsBytes();
+    final version = ShakeXorMolde.versionDesdePrefijo(
+      Uint8List.sublistView(bytes, 0, ShakeXorMolde.magic.length + 1),
+    );
+    expect(version, ShakeXorMolde.version);
+    final header = ShakeXorMolde.leerCabecera(
+      Uint8List.sublistView(bytes, 0, ShakeXorMolde.headerLength),
+    );
+    final manifestStart = header.manifestOffset!;
+    final manifestLength = header.manifestLength!;
+    expect(manifestStart + manifestLength, bytes.length);
+    expect(manifestStart, greaterThan(ShakeXorMolde.headerLength));
+
+    final encryptedMetadata =
+        Uint8List.sublistView(bytes, manifestStart, bytes.length);
+    expect(
+      latin1.decode(encryptedMetadata),
+      isNot(contains('0.txt')),
+    );
+    final clearMetadata = ShakeXorMolde.xorManifest(
+      key: metadataKey,
+      salt: header.salt,
+      input: Uint8List.fromList(encryptedMetadata),
+    );
+    final manifest = ShakeXorMolde.decodificarManifiesto(clearMetadata);
+    expect(manifest.map((entry) => entry['name']), [
+      '0.txt',
+      '1.txt',
+      '2.txt',
+    ]);
+    expect(manifest.map((entry) => entry['fileId']), [0, 1, 2]);
+    ShakeXorMolde.validarSaltsArchivos(manifest, header.salt);
+    expect(
+      await ShakeXorMolde.leerManifiestoArchivo(
+        path: mold.ruta,
+        key: metadataKey,
+        expectedSalt: header.salt,
+      ),
+      manifest,
+    );
+
+    final byTag = await CreateMoldeSql.filasPorTag(
+      claveSql: sqlPassword,
+      molde: moldName,
+      tag: 'gatitos',
+    );
+    expect(byTag.map((file) => file.id), [0, 2]);
+    final rows = await CreateMoldeSql.filasDe(
+      claveSql: sqlPassword,
+      molde: moldName,
+    );
+    for (final file in byTag) {
+      final clear = await CreateMoldeSql.pedirRango(
+        claveSql: sqlPassword,
+        passMolde: moldPassword,
+        molde: moldName,
+        archivo: file.nombre,
+        desde: 0,
+        hasta: file.tamano,
+        info: mold,
+        filas: rows,
+      );
+      expect(clear, originalFiles[file.nombre]);
+    }
+
+    final wrongKey = await ClavesMoldeV3.derivarClaveMetadatosV4(
+      claveMolde: 'wrong password',
+      anillo: ring,
+      salMoldeHex: mold.sal,
+    );
+    expect(
+      () => ShakeXorMolde.decodificarManifiesto(
+        ShakeXorMolde.xorManifest(
+          key: wrongKey,
+          salt: header.salt,
+          input: Uint8List.fromList(encryptedMetadata),
+        ),
+      ),
+      throwsFormatException,
+    );
+  });
+
   test('stores the file directory and hashes in the encrypted mold manifest',
       () async {
     final directory = await Directory.systemTemp.createTemp('mldx_manifest_');
@@ -29,13 +174,16 @@ void main() {
       {
         'index': 0,
         'name': 'carpeta/archivo.bin',
-        'offset': ShakeXorMolde.headerLength,
+        'offset': ShakeXorMolde.legacyHeaderLength,
         'length': 3,
         'sha256': fileHash,
         'format': 'bin',
       },
     ];
-    final manifest = ShakeXorMolde.codificarManifiesto(records);
+    final manifest = ShakeXorMolde.codificarManifiesto(
+      records,
+      formatVersion: ShakeXorMolde.legacyVersion,
+    );
     final encrypted = ShakeXorMolde.xorManifest(
       key: key,
       salt: salt,
@@ -48,7 +196,10 @@ void main() {
     );
     final mold = File('${directory.path}/sample.mld');
     await mold.writeAsBytes([
-      ...ShakeXorMolde.crearCabecera(salt),
+      ...ShakeXorMolde.crearCabecera(
+        salt,
+        formatVersion: ShakeXorMolde.legacyVersion,
+      ),
       1,
       2,
       3,
@@ -122,7 +273,11 @@ void main() {
         origenDir: sourcesDir.path,
         clave: sqlPassword,
         passMolde: moldPassword,
-        cifrado: ClavesMoldeV3.marker,
+        tagsPorArchivo: const {
+          'imagen.png': ['foto'],
+          'uno.txt': ['presupuesto'],
+        },
+        cifrado: ShakeXorMolde.marker,
       ),
       4,
     );
@@ -141,10 +296,10 @@ void main() {
     expect(rows, hasLength(expected.length));
 
     final ring = await ClavesApp().llaveGlobalMolde();
-    final master = await ClavesMoldeV3.derivarMaestra(
-      clave: moldPassword,
+    final master = await ClavesMoldeV3.derivarClaveMetadatosV4(
+      claveMolde: moldPassword,
       anillo: ring,
-      salHex: moldInfo.sal,
+      salMoldeHex: moldInfo.sal,
     );
     final index = await ShakeXorMolde.leerManifiestoArchivo(
       path: moldInfo.ruta,
@@ -157,12 +312,15 @@ void main() {
       final name = entry['name']! as String;
       expect(entry['index'], i);
       if (PreviewMolde.esPrevia(name)) continue;
+      expect(
+          entry['fileId'], rows.singleWhere((item) => item.nombre == name).id);
       final clear = expected[name]!;
       final row = rows.singleWhere((item) => item.nombre == name);
       expect(entry['name'], name);
       expect(entry['offset'], row.inicio);
       expect(entry['length'], clear.length);
       expect(entry['sha256'], await ShakeXorMolde.sha256Bytes(clear));
+      expect(entry['salt'], isA<String>());
       final decrypted = await CreateMoldeSql.pedirRango(
         claveSql: sqlPassword,
         passMolde: moldPassword,
@@ -178,6 +336,47 @@ void main() {
         await ShakeXorMolde.sha256Bytes(decrypted),
         entry['sha256'],
       );
+    }
+    expect(index.where((entry) => entry.containsKey('parentId')).length, 1);
+    final filtered = await CreateMoldeSql.filasPorTag(
+      claveSql: sqlPassword,
+      molde: moldName,
+      tag: 'presupuesto',
+    );
+    expect(filtered, hasLength(1));
+    expect(filtered.single.id, 2);
+    expect(filtered.single.nombre, 'uno.txt');
+    final filteredPreview = await CreateMoldeSql.filasPorTag(
+      claveSql: sqlPassword,
+      molde: moldName,
+      tag: 'foto',
+    );
+    expect(filteredPreview.single.id, 1);
+    final selectedPreviews = await CreateMoldeSql.previasDe(
+      claveSql: sqlPassword,
+      passMolde: moldPassword,
+      molde: moldName,
+      archivo: filteredPreview.single.nombre,
+      fileId: filteredPreview.single.id,
+      info: moldInfo,
+    );
+    expect(selectedPreviews, hasLength(1));
+    expect(selectedPreviews.single, isNot(expected['imagen.png']));
+    final box = await CreateMoldeSql.abrirIndice(
+      claveSql: sqlPassword,
+      molde: moldName,
+    );
+    try {
+      expect(
+        box.db.select('SELECT id, tag FROM etiquetas_archivo ORDER BY id;'),
+        hasLength(2),
+      );
+      expect(
+        box.db.select('SELECT * FROM archivos;'),
+        isEmpty,
+      );
+    } finally {
+      box.cerrar();
     }
 
     final previewName = PreviewMolde.entrada('imagen.png', 0);
@@ -218,7 +417,7 @@ void main() {
         origenDir: sourcesDir.path,
         clave: sqlPassword,
         passMolde: secondMoldPassword,
-        cifrado: ClavesMoldeV3.marker,
+        cifrado: ShakeXorMolde.marker,
       ),
       4,
     );
@@ -267,7 +466,7 @@ void main() {
     final changedMoldBytes = await File(moldInfo.ruta).readAsBytes();
     changedMoldBytes.setRange(
       ShakeXorMolde.magic.length + 1,
-      ShakeXorMolde.headerLength,
+      ShakeXorMolde.legacyHeaderLength,
       changedSalt,
     );
     await File(changedMoldPath).writeAsBytes(changedMoldBytes);

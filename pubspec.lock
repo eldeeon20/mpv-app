@@ -337,7 +337,7 @@ packages:
     source: hosted
     version: "2.3.10"
   hashlib:
-    dependency: "direct dev"
+    dependency: "direct main"
     description:
       name: hashlib
       sha256: fa06cb0c656de26310dfd77f2916d17e44a8eea463a85fc5d921ed7d94709323

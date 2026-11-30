@@ -12,9 +12,10 @@ import 'shake_xor_molde.dart';
 class Duro {
   Duro._();
 
-  static const trozoClaro = 64 * 1024;
+  static const trozoClaro = 8 * 1024 * 1024;
   static const overhead = 0;
-  static const modoV3 = ShakeXorMolde.marker;
+  static const modoV3 = ShakeXorMolde.legacyMarker;
+  static const modoV4 = ShakeXorMolde.marker;
   static const _pbkdf2Vueltas = 20000;
 
   static String nuevaSal() {
@@ -86,6 +87,8 @@ class Duro {
     required String origen,
     required String destino,
     required int tamanoEsperado,
+    String modo = modoV3,
+    Uint8List? salArchivo,
   }) {
     final origenAbs = File(origen).absolute.path;
     final destinoAbs = File(destino).absolute.path;
@@ -99,6 +102,8 @@ class Duro {
           'clave': claveArchivo,
           'passphrase': passphrase,
           'sal': sal,
+          'modo': modo,
+          'salArchivo': salArchivo,
           'fileIndex': fileIndex,
           'trozo': trozoClaro,
           'origen': origen,
@@ -273,16 +278,18 @@ class Duro {
     required Uint8List sal,
     required RangoCrudo rango,
   }) async {
-    if (rango.modo != ShakeXorMolde.marker) {
+    if (rango.modo != modoV3 && rango.modo != modoV4) {
       throw StateError('mediablock: modo ${rango.modo} no soportado');
     }
-    final stream = ShakeXorMolde.iniciarFlujoArchivo(
-      key: claveArchivo,
-      salt: sal,
-      fileIndex: rango.fileIndex,
-      passphrase: passphrase,
-    );
-    if (rango.paquetes.isNotEmpty) {
+    final stream = rango.modo == modoV3
+        ? ShakeXorMolde.iniciarFlujoArchivo(
+            key: claveArchivo,
+            salt: sal,
+            fileIndex: rango.fileIndex,
+            passphrase: passphrase,
+          )
+        : null;
+    if (stream != null && rango.paquetes.isNotEmpty) {
       final firstIndex = rango.paquetes.first.indice;
       stream.seekToChunk(firstIndex, rango.trozo);
     }
@@ -293,7 +300,15 @@ class Duro {
       if (p.indice != expectedIndex) {
         throw StateError('mediablock: índices de chunks discontinuos');
       }
-      final claro = stream.xorNext(p.bytes, chunkIndex: p.indice);
+      final claro = stream == null
+          ? ShakeXorMolde.xorIndexedBlock(
+              key: claveArchivo,
+              salt: sal,
+              fileIndex: rango.fileIndex,
+              blockIndex: p.indice,
+              input: p.bytes,
+            )
+          : stream.xorNext(p.bytes, chunkIndex: p.indice);
       expectedIndex++;
       final iniTrozo = p.indice * rango.trozo;
       final d = (rango.desde - iniTrozo).clamp(0, claro.length);
@@ -326,25 +341,47 @@ Future<Uint8List> _derivarHilo(Map<String, Object?> m) async {
 
 /// Procesa un archivo a la vez; nunca conserva la lista de paquetes cifrados.
 Future<int> _cifrarArchivoADisco(Map<String, Object?> m) async {
+  final tamanoEsperado = m['tamanoEsperado'] as int;
+  final modo = m['modo'] as String;
+  final fileSalt = m['salArchivo'] as Uint8List?;
+  if (modo != Duro.modoV3 && modo != Duro.modoV4) {
+    throw ArgumentError.value(modo, 'modo', 'modo de cifrado no soportado');
+  }
+  if (modo == Duro.modoV4 &&
+      (fileSalt == null || fileSalt.length != ShakeXorMolde.saltLength)) {
+    throw ArgumentError('mediablock: falta el salt independiente del archivo');
+  }
   final entrada = File(m['origen'] as String).openSync(mode: FileMode.read);
   RandomAccessFile? salida;
-  final tamanoEsperado = m['tamanoEsperado'] as int;
   var procesado = 0;
   try {
     final archivoSalida =
         File(m['destino'] as String).openSync(mode: FileMode.append);
     salida = archivoSalida;
-    final stream = ShakeXorMolde.iniciarFlujoArchivo(
-      key: m['clave'] as Uint8List,
-      salt: m['sal'] as Uint8List,
-      fileIndex: m['fileIndex'] as int,
-      passphrase: m['passphrase'] as String,
-    );
+    if (modo == Duro.modoV4) {
+      archivoSalida.writeFromSync(fileSalt!);
+    }
+    final stream = modo == Duro.modoV3
+        ? ShakeXorMolde.iniciarFlujoArchivo(
+            key: m['clave'] as Uint8List,
+            salt: m['sal'] as Uint8List,
+            fileIndex: m['fileIndex'] as int,
+            passphrase: m['passphrase'] as String,
+          )
+        : null;
     var indice = 0;
     while (true) {
       final trozo = entrada.readSync(m['trozo'] as int);
       if (trozo.isEmpty) break;
-      final paquete = stream.xorNext(trozo, chunkIndex: indice);
+      final paquete = stream == null
+          ? ShakeXorMolde.xorIndexedBlock(
+              key: m['clave'] as Uint8List,
+              salt: fileSalt!,
+              fileIndex: m['fileIndex'] as int,
+              blockIndex: indice,
+              input: trozo,
+            )
+          : stream.xorNext(trozo, chunkIndex: indice);
       archivoSalida.writeFromSync(paquete);
       procesado += trozo.length;
       indice++;

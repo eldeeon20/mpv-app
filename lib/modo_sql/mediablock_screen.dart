@@ -32,7 +32,7 @@ import 'moldes/indexar_dialog.dart';
 import 'moldes/lista_moldes.dart';
 import 'moldes/tags_dialog.dart';
 import 'media_server/media_server.dart';
-import 'media_server/claves_molde_v3.dart';
+import 'media_server/shake_xor_molde.dart';
 import 'minis/mini_cache.dart';
 import 'minis/mini_grid.dart';
 import 'preview/cargar_completo.dart';
@@ -83,7 +83,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   final _claveCtrl = TextEditingController();
   final _passMoldeCtrl = TextEditingController();
   final _tagsCtrl = TextEditingController();
-  String _modoCifradoCrear = ClavesMoldeV3.marker;
+  String _modoCifradoCrear = ShakeXorMolde.marker;
   bool _creando = false;
 
   // Moldes + abierto (server tonto + filas de TU sql).

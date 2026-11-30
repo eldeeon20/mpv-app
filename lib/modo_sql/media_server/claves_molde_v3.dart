@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:pointycastle/digests/shake.dart';
+import 'package:hashlib/hashlib.dart' as hashlib;
 
 /// Derivación de claves para el formato SHAKE256-XOR del molde.
 class ClavesMoldeV3 {
@@ -15,6 +15,33 @@ class ClavesMoldeV3 {
     required String clave,
     required Uint8List anillo,
     required String salHex,
+  }) {
+    return _derivarClaveMetadatos(
+      clave: clave,
+      anillo: anillo,
+      salHex: salHex,
+      domain: 'mediablock-master-v3\u0000',
+    );
+  }
+
+  static Future<Uint8List> derivarClaveMetadatosV4({
+    required String claveMolde,
+    required Uint8List anillo,
+    required String salMoldeHex,
+  }) {
+    return _derivarClaveMetadatos(
+      clave: claveMolde,
+      anillo: anillo,
+      salHex: salMoldeHex,
+      domain: 'mediablock-metadata-key-v4\u0000',
+    );
+  }
+
+  static Future<Uint8List> _derivarClaveMetadatos({
+    required String clave,
+    required Uint8List anillo,
+    required String salHex,
+    required String domain,
   }) {
     if (clave.isEmpty) {
       throw ArgumentError('mediablock: clave vacía');
@@ -30,6 +57,7 @@ class ClavesMoldeV3 {
           'clave': clave,
           'anillo': Uint8List.fromList(anillo),
           'sal': _salBytes(salHex),
+          'domain': domain,
         }));
   }
 
@@ -60,10 +88,43 @@ class ClavesMoldeV3 {
       ..add(_lengthPrefix(nameBytes.length))
       ..add(nameBytes);
     final seed = input.takeBytes();
-    final key = Uint8List(claveMaestra.length);
-    final shake = SHAKEDigest(256)..update(seed, 0, seed.length);
-    shake.doFinalRange(key, 0, key.length);
-    return key;
+    return hashlib.Shake256(claveMaestra.length).convert(seed).bytes;
+  }
+
+  static Future<Uint8List> derivarClaveArchivoV4({
+    required Uint8List anillo,
+    required String claveMolde,
+    required Uint8List salArchivo,
+  }) {
+    if (anillo.length < 64 || anillo.length > 1024) {
+      throw ArgumentError.value(
+        anillo.length,
+        'anillo',
+        'el anillo debe medir entre 64 y 1024 bytes',
+      );
+    }
+    if (claveMolde.isEmpty) {
+      throw ArgumentError('La pass del molde no puede estar vacía');
+    }
+    if (salArchivo.length != saltLength) {
+      throw ArgumentError.value(
+        salArchivo.length,
+        'salArchivo',
+        'debe medir $saltLength bytes',
+      );
+    }
+    return Isolate.run(() {
+      final passBytes = utf8.encode(claveMolde);
+      final seed = BytesBuilder(copy: false)
+        ..add(utf8.encode('mediablock-file-key-v4\u0000'))
+        ..add(_lengthPrefix(anillo.length))
+        ..add(anillo)
+        ..add(_lengthPrefix(passBytes.length))
+        ..add(passBytes)
+        ..add(_lengthPrefix(salArchivo.length))
+        ..add(salArchivo);
+      return hashlib.Shake256(anillo.length).convert(seed.takeBytes()).bytes;
+    });
   }
 }
 
@@ -88,7 +149,7 @@ Future<Uint8List> _derivarMaestra(Map<String, Object?> message) async {
   final ring = message['anillo'] as Uint8List;
   final salt = (message['sal'] as List).cast<int>();
   final input = BytesBuilder(copy: false)
-    ..add(utf8.encode('mediablock-master-v3\u0000'))
+    ..add(utf8.encode(message['domain'] as String))
     ..add(_lengthPrefix(pass.length))
     ..add(pass)
     ..add(_lengthPrefix(ring.length))
@@ -96,10 +157,7 @@ Future<Uint8List> _derivarMaestra(Map<String, Object?> message) async {
     ..add(_lengthPrefix(salt.length))
     ..add(salt);
   final seed = input.takeBytes();
-  final master = Uint8List(ring.length);
-  final shake = SHAKEDigest(256)..update(seed, 0, seed.length);
-  shake.doFinalRange(master, 0, master.length);
-  return master;
+  return hashlib.Shake256(ring.length).convert(seed).bytes;
 }
 
 Uint8List _lengthPrefix(int length) {

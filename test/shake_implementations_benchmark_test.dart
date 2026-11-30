@@ -37,7 +37,8 @@ void main() {
       expect(
         hashlibStreamResult.output,
         pointy.output,
-        reason: 'Incremental SHAKE256 output differs for a $inputBytes-byte input',
+        reason:
+            'Incremental SHAKE256 output differs for a $inputBytes-byte input',
       );
       outputsByInputSize[inputBytes] = pointy.output;
       results

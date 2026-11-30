@@ -3,7 +3,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
-import 'package:pointycastle/digests/shake.dart';
+import 'package:hashlib/hashlib.dart' as hashlib;
 
 /// Genera llaves deterministas mediante SHAKE256 y Argon2id.
 class ShakeArgon {
@@ -110,8 +110,10 @@ Future<Uint8List> _deriveFromInput(Uint8List shakeInput, int bits) async {
   final material = Uint8List(
     ShakeArgon.shakeSecretLength + ShakeArgon.saltLength,
   );
-  final shake = SHAKEDigest(256)..update(shakeInput, 0, shakeInput.length);
-  shake.doFinalRange(material, 0, material.length);
+  material.setAll(
+    0,
+    hashlib.Shake256(material.length).convert(shakeInput).bytes,
+  );
 
   final secret = Uint8List.sublistView(
     material,

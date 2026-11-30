@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../comun/campos.dart';
-import '../media_server/claves_molde_v3.dart';
+import '../media_server/shake_xor_molde.dart';
 
 /// Solo crear molde (carpeta → un solo .mld). La clave vive en Moldes.
 class FormCrear extends StatelessWidget {
@@ -63,14 +63,14 @@ class FormCrear extends StatelessWidget {
             labelText: 'Cifrado del molde',
             isDense: true,
             border: OutlineInputBorder(),
-            helperText: modoCifrado == ClavesMoldeV3.marker
-                ? 'SHAKE256 genera el flujo XOR; el manifiesto cifrado guarda los rangos y hashes.'
-                : 'Los moldes nuevos usan SHAKE256-XOR.',
+            helperText: modoCifrado == ShakeXorMolde.marker
+                ? 'Metadatos y archivos usan salts independientes; SHAKE256 deriva bloques XOR aleatorios de hasta 8 MiB.'
+                : 'Compatibilidad con SHAKE256-XOR v3.',
           ),
           items: const [
             DropdownMenuItem(
-              value: ClavesMoldeV3.marker,
-              child: Text('SHAKE256 · XOR por bloques'),
+              value: ShakeXorMolde.marker,
+              child: Text('SHAKE256 · salts por archivo · acceso aleatorio'),
             ),
           ],
           onChanged: creando

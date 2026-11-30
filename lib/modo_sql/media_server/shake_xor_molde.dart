@@ -4,19 +4,22 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:hashlib/hashlib.dart' as hashlib;
 import 'package:pointycastle/digests/sha256.dart';
-import 'package:pointycastle/digests/shake.dart';
 
 /// Primitives and framing for the SHAKE256-XOR mold format.
 class ShakeXorMolde {
   ShakeXorMolde._();
 
-  static const marker = 'shake256-xor-v3';
+  static const marker = 'shake256-xor-v4';
+  static const legacyMarker = 'shake256-xor-v3';
   static const saltLength = 64;
-  static const headerLength = 4 + 1 + saltLength;
+  static const legacyVersion = 3;
+  static const legacyHeaderLength = 4 + 1 + saltLength;
+  static const headerLength = legacyHeaderLength + 8 + 8;
   static const footerLength = 8;
   static const magic = [0x4d, 0x4c, 0x44, 0x58]; // MLDX
-  static const version = 3;
+  static const version = 4;
 
   static Uint8List nuevaSal() {
     final random = Random.secure();
@@ -36,21 +39,87 @@ class ShakeXorMolde {
     ]);
   }
 
-  static Uint8List crearCabecera(Uint8List salt) {
+  static Uint8List crearCabecera(
+    Uint8List salt, {
+    int formatVersion = version,
+    int manifestOffset = 0,
+    int manifestLength = 0,
+  }) {
     if (salt.length != saltLength) {
       throw ArgumentError.value(
           salt.length, 'salt', 'debe tener $saltLength bytes');
     }
-    return Uint8List.fromList([...magic, version, ...salt]);
+    if (formatVersion == legacyVersion) {
+      return Uint8List.fromList([...magic, formatVersion, ...salt]);
+    }
+    if (formatVersion != version || manifestOffset < 0 || manifestLength < 0) {
+      throw ArgumentError('Versión o rango de manifiesto MLDX inválido');
+    }
+    final header = Uint8List(headerLength)
+      ..setRange(0, magic.length, magic)
+      ..setRange(magic.length + 1, legacyHeaderLength, salt);
+    header[magic.length] = formatVersion;
+    final fields = ByteData.sublistView(header);
+    fields.setUint64(legacyHeaderLength, manifestOffset, Endian.big);
+    fields.setUint64(legacyHeaderLength + 8, manifestLength, Endian.big);
+    return header;
   }
 
   static Uint8List leerSal(Uint8List header) {
-    if (header.length != headerLength ||
-        !_same(header.sublist(0, magic.length), magic) ||
-        header[magic.length] != version) {
-      throw FormatException('Cabecera MLDX inválida o no soportada');
+    return leerCabecera(header).salt;
+  }
+
+  static int longitudCabecera(int formatVersion) {
+    switch (formatVersion) {
+      case legacyVersion:
+        return legacyHeaderLength;
+      case version:
+        return headerLength;
+      default:
+        throw FormatException('Versión MLDX no soportada: $formatVersion');
     }
-    return Uint8List.fromList(header.sublist(magic.length + 1));
+  }
+
+  static int versionDesdePrefijo(Uint8List prefix) {
+    if (prefix.length < magic.length + 1 ||
+        !_same(prefix.sublist(0, magic.length), magic)) {
+      throw FormatException('Prefijo MLDX inválido');
+    }
+    final formatVersion = prefix[magic.length];
+    longitudCabecera(formatVersion);
+    return formatVersion;
+  }
+
+  static MldxHeader leerCabecera(Uint8List header) {
+    final formatVersion = versionDesdePrefijo(header);
+    final expectedLength = longitudCabecera(formatVersion);
+    if (header.length != expectedLength) {
+      throw FormatException('Cabecera MLDX incompleta');
+    }
+    final salt = Uint8List.fromList(
+      header.sublist(magic.length + 1, legacyHeaderLength),
+    );
+    if (formatVersion == legacyVersion) {
+      return MldxHeader(
+        version: formatVersion,
+        salt: salt,
+        manifestOffset: null,
+        manifestLength: null,
+      );
+    }
+    final fields = ByteData.sublistView(header);
+    final manifestOffset = fields.getUint64(legacyHeaderLength, Endian.big);
+    final manifestLength = fields.getUint64(legacyHeaderLength + 8, Endian.big);
+    if (manifestOffset > 0x7fffffffffffffff ||
+        manifestLength > 0x7fffffffffffffff) {
+      throw FormatException('Rango de manifiesto MLDX fuera de rango');
+    }
+    return MldxHeader(
+      version: formatVersion,
+      salt: salt,
+      manifestOffset: manifestOffset,
+      manifestLength: manifestLength,
+    );
   }
 
   /// Starts one continuous SHAKE256 stream for a file.
@@ -74,8 +143,7 @@ class ShakeXorMolde {
       indexes: [fileIndex],
       passphrase: passphrase,
     );
-    final digest = SHAKEDigest(256)..update(seed, 0, seed.length);
-    return ShakeXorFileStream._(digest);
+    return ShakeXorFileStream._(hashlib.shake256generator(seed).iterator);
   }
 
   /// Gets a requested file chunk by advancing its continuous SHAKE stream.
@@ -100,6 +168,27 @@ class ShakeXorMolde {
     );
     stream.seekToChunk(chunkIndex, chunkSize);
     return stream.xorNext(input, chunkIndex: chunkIndex);
+  }
+
+  /// Generates one independent SHAKE output for a random-access file block.
+  static Uint8List xorIndexedBlock({
+    required Uint8List key,
+    required Uint8List salt,
+    required int fileIndex,
+    required int blockIndex,
+    required Uint8List input,
+  }) {
+    _validarKeySalt(key, salt);
+    if (fileIndex < 0 || blockIndex < 0) {
+      throw ArgumentError('Índice de archivo o bloque MLDX inválido');
+    }
+    final seed = _seed(
+      key: key,
+      salt: salt,
+      domain: 'mldx-file-block-v4',
+      indexes: [fileIndex, blockIndex],
+    );
+    return _xor(input, _shake(seed, input.length));
   }
 
   /// Encrypts/decrypts the manifest with the same XOR construction.
@@ -154,9 +243,12 @@ class ShakeXorMolde {
     return value;
   }
 
-  static Uint8List codificarManifiesto(List<Map<String, Object?>> files) {
+  static Uint8List codificarManifiesto(
+    List<Map<String, Object?>> files, {
+    int formatVersion = version,
+  }) {
     final body = <String, Object?>{
-      'version': version,
+      'version': formatVersion,
       'count': files.length,
       'files': files,
     };
@@ -168,10 +260,11 @@ class ShakeXorMolde {
   ) {
     final value = jsonDecode(utf8.decode(plaintext));
     if (value is! Map<String, dynamic> ||
-        value['version'] != version ||
+        (value['version'] != legacyVersion && value['version'] != version) ||
         value['files'] is! List) {
       throw FormatException('Manifiesto MLDX inválido');
     }
+    final formatVersion = value['version'] as int;
     final files = (value['files'] as List).map((entry) {
       if (entry is! Map<String, dynamic>) {
         throw FormatException('Entrada de archivo MLDX inválida');
@@ -181,38 +274,99 @@ class ShakeXorMolde {
       final offset = entry['offset'];
       final length = entry['length'];
       final hash = entry['sha256'];
+      final chunkSize = entry['chunkSize'];
       if (index is! int ||
           name is! String ||
           name.isEmpty ||
           offset is! int ||
           length is! int ||
           index < 0 ||
-          offset < headerLength ||
+          offset <
+              longitudCabecera(formatVersion) +
+                  (formatVersion == version ? saltLength : 0) ||
           length < 0 ||
           hash is! String ||
           !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
         throw FormatException('Rango o hash MLDX inválido');
+      }
+      if (formatVersion == version) {
+        final fileSalt = entry['salt'];
+        if (fileSalt is! String ||
+            !RegExp(r'^[0-9a-f]{128}$').hasMatch(fileSalt) ||
+            entry.containsKey('tags')) {
+          throw FormatException('Salt de archivo MLDX inválido');
+        }
+        if (name.startsWith('.prev/')) {
+          if (entry['parentId'] is! int ||
+              (entry['parentId'] as int) < 0 ||
+              entry.containsKey('fileId')) {
+            throw FormatException('ID de previa MLDX inválido');
+          }
+        } else if (entry['fileId'] is! int ||
+            (entry['fileId'] as int) < 0 ||
+            entry.containsKey('parentId')) {
+          throw FormatException('ID de archivo MLDX inválido');
+        }
+        if (chunkSize is! int ||
+            chunkSize <= 0 ||
+            chunkSize > 16 * 1024 * 1024) {
+          throw FormatException('Tamaño de bloque MLDX inválido');
+        }
       }
       return Map<String, Object?>.from(entry);
     }).toList(growable: false);
     if (value['count'] != files.length) {
       throw FormatException('Cantidad de archivos MLDX no coincide');
     }
+    if (formatVersion == version) {
+      final originals = files
+          .where((entry) => entry.containsKey('fileId'))
+          .toList(growable: false);
+      for (var i = 0; i < originals.length; i++) {
+        if (originals[i]['fileId'] != i) {
+          throw FormatException('IDs de archivo MLDX discontinuos');
+        }
+      }
+      final ids = originals.map((entry) => entry['fileId'] as int).toSet();
+      for (final preview
+          in files.where((entry) => entry.containsKey('parentId'))) {
+        if (!ids.contains(preview['parentId'])) {
+          throw FormatException('ID padre de previa MLDX inexistente');
+        }
+      }
+    }
     return files;
+  }
+
+  static void validarSaltsArchivos(
+    List<Map<String, Object?>> files,
+    Uint8List metadataSalt,
+  ) {
+    final seen = <String>{_hex(metadataSalt)};
+    for (final entry in files) {
+      final salt = entry['salt'];
+      if (salt is! String || !seen.add(salt)) {
+        throw FormatException('Salt MLDX reutilizado o inválido');
+      }
+    }
   }
 
   static void validarRangosManifiesto(
     List<Map<String, Object?>> files,
-    int dataEnd,
-  ) {
-    var previousEnd = headerLength;
+    int dataEnd, {
+    int formatVersion = version,
+  }) {
+    var previousEnd = longitudCabecera(formatVersion);
     for (var i = 0; i < files.length; i++) {
       final entry = files[i];
       final index = entry['index'] as int;
       final offset = entry['offset'] as int;
       final length = entry['length'] as int;
       final end = offset + length;
-      if (index != i || offset < previousEnd || end > dataEnd) {
+      final validOffset = formatVersion == version
+          ? offset - saltLength == previousEnd
+          : offset >= previousEnd;
+      if (index != i || !validOffset || end > dataEnd) {
         throw FormatException('Rango de archivo MLDX inválido');
       }
       previousEnd = end;
@@ -248,28 +402,50 @@ class ShakeXorMolde {
   }) async {
     final file = File(path);
     final length = await file.length();
-    if (length < headerLength + footerLength) {
+    if (length < legacyHeaderLength + footerLength) {
       throw FormatException('Molde MLDX truncado');
     }
     final raf = file.openSync(mode: FileMode.read);
     try {
-      final header = raf.readSync(headerLength);
-      if (header.length != headerLength) {
+      final prefix = Uint8List.fromList(raf.readSync(magic.length + 1));
+      final formatVersion = versionDesdePrefijo(prefix);
+      final headerLengthForFile = longitudCabecera(formatVersion);
+      if (length < headerLengthForFile) {
         throw FormatException('Cabecera MLDX incompleta');
       }
-      final salt = leerSal(Uint8List.fromList(header));
+      raf.setPositionSync(0);
+      final headerBytes = Uint8List.fromList(raf.readSync(headerLengthForFile));
+      if (headerBytes.length != headerLengthForFile) {
+        throw FormatException('Cabecera MLDX incompleta');
+      }
+      final header = leerCabecera(headerBytes);
+      final salt = header.salt;
       if (expectedSalt != null && !_same(salt, expectedSalt)) {
         throw FormatException('El salt MLDX no coincide con el índice');
       }
-      raf.setPositionSync(length - footerLength);
-      final footer = raf.readSync(footerLength);
-      final manifestLength = leerLongitudDesdeFooter(
-        key: key,
-        salt: salt,
-        footer: Uint8List.fromList(footer),
-      );
-      final manifestStart = length - footerLength - manifestLength;
-      if (manifestLength <= 0 || manifestStart < headerLength) {
+      late final int manifestStart;
+      late final int manifestLength;
+      if (formatVersion == legacyVersion) {
+        if (length < legacyHeaderLength + footerLength) {
+          throw FormatException('Molde MLDX truncado');
+        }
+        raf.setPositionSync(length - footerLength);
+        final footer = raf.readSync(footerLength);
+        manifestLength = leerLongitudDesdeFooter(
+          key: key,
+          salt: salt,
+          footer: Uint8List.fromList(footer),
+        );
+        manifestStart = length - footerLength - manifestLength;
+      } else {
+        manifestStart = header.manifestOffset!;
+        manifestLength = header.manifestLength!;
+      }
+      if (manifestLength <= 0 ||
+          manifestStart < headerLengthForFile ||
+          manifestStart + manifestLength > length ||
+          (formatVersion == version &&
+              manifestStart + manifestLength != length)) {
         throw FormatException('Rango de manifiesto MLDX inválido');
       }
       raf.setPositionSync(manifestStart);
@@ -283,7 +459,18 @@ class ShakeXorMolde {
         input: Uint8List.fromList(encrypted),
       );
       final files = decodificarManifiesto(clear);
-      validarRangosManifiesto(files, manifestStart);
+      if ((jsonDecode(utf8.decode(clear)) as Map<String, dynamic>)['version'] !=
+          formatVersion) {
+        throw FormatException('Versión del manifiesto MLDX no coincide');
+      }
+      validarRangosManifiesto(
+        files,
+        manifestStart,
+        formatVersion: formatVersion,
+      );
+      if (formatVersion == version) {
+        validarSaltsArchivos(files, salt);
+      }
       return files;
     } finally {
       raf.closeSync();
@@ -356,11 +543,11 @@ class ShakeXorMolde {
   }
 
   static Uint8List _shake(Uint8List seed, int length) {
-    final output = Uint8List(length);
-    final digest = SHAKEDigest(256)..update(seed, 0, seed.length);
-    digest.doFinalRange(output, 0, output.length);
-    return output;
+    return hashlib.Shake256(length).convert(seed).bytes;
   }
+
+  static String _hex(List<int> bytes) =>
+      bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
 
   static Uint8List _xor(Uint8List left, Uint8List right) {
     final output = Uint8List(left.length);
@@ -381,9 +568,9 @@ class ShakeXorMolde {
 }
 
 class ShakeXorFileStream {
-  ShakeXorFileStream._(this._digest);
+  ShakeXorFileStream._(this._stream);
 
-  final SHAKEDigest _digest;
+  final Iterator<int> _stream;
   var _nextChunkIndex = 0;
   var _started = false;
 
@@ -393,11 +580,16 @@ class ShakeXorFileStream {
         'chunkIndex $chunkIndex no coincide con el esperado $_nextChunkIndex',
       );
     }
-    final streamBytes = Uint8List(input.length);
-    _digest.doOutput(streamBytes, 0, streamBytes.length);
+    final output = Uint8List(input.length);
+    for (var i = 0; i < input.length; i++) {
+      if (!_stream.moveNext()) {
+        throw StateError('El flujo SHAKE256 terminó inesperadamente');
+      }
+      output[i] = input[i] ^ _stream.current;
+    }
     _started = true;
     _nextChunkIndex++;
-    return ShakeXorMolde._xor(input, streamBytes);
+    return output;
   }
 
   void seekToChunk(int chunkIndex, int chunkSize) {
@@ -405,12 +597,26 @@ class ShakeXorFileStream {
       throw StateError('No se puede posicionar el flujo SHAKE');
     }
     var remaining = chunkIndex * chunkSize;
-    final discard = Uint8List(min(64 * 1024, remaining));
     while (remaining > 0) {
-      final length = min(discard.length, remaining);
-      _digest.doOutput(discard, 0, length);
-      remaining -= length;
+      if (!_stream.moveNext()) {
+        throw StateError('El flujo SHAKE256 terminó inesperadamente');
+      }
+      remaining--;
     }
     _nextChunkIndex = chunkIndex;
   }
+}
+
+class MldxHeader {
+  const MldxHeader({
+    required this.version,
+    required this.salt,
+    required this.manifestOffset,
+    required this.manifestLength,
+  });
+
+  final int version;
+  final Uint8List salt;
+  final int? manifestOffset;
+  final int? manifestLength;
 }

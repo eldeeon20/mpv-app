@@ -37,6 +37,7 @@ dependencies:
   audio_service: ^0.18.15
   # Previas del molde en AVIF (libavif): solo la previa, el original intacto.
   flutter_avif: ^3.1.0
+  hashlib: ^2.4.4
   pointycastle: ^4.0.0
   handy_tdlib: 2.3.10
 
@@ -44,7 +45,6 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
-  hashlib: ^2.4.4
 
 flutter:
   uses-material-design: true

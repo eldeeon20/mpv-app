@@ -8,7 +8,7 @@ import 'package:pointycastle/digests/shake.dart';
 import 'package:pr_app/modo_sql/media_server/claves_molde_v3.dart';
 import 'package:pr_app/modo_sql/media_server/shake_xor_molde.dart';
 
-const _chunkSize = 64 * 1024;
+const _chunkSize = 8 * 1024 * 1024;
 const _fileSize = 8 * 1024 * 1024;
 const _shakeOutputSize = 8 * 1024 * 1024;
 const _repetitions = 3;
@@ -73,10 +73,10 @@ void main() {
         name: ShakeXorMolde.marker,
         clear: clear,
         chunks: chunks,
-        deriveKey: () => ClavesMoldeV3.derivarMaestra(
-          clave: _passphrase,
+        deriveKey: () => ClavesMoldeV3.derivarClaveArchivoV4(
           anillo: ring,
-          salHex: _hex(shakeSalt),
+          claveMolde: _passphrase,
+          salArchivo: shakeSalt,
         ),
         encrypt: (key, input) => _encryptShake(
           key: key,
@@ -273,15 +273,15 @@ Future<List<Uint8List>> _encryptShake({
   required Uint8List salt,
   required List<Uint8List> chunks,
 }) {
-  final stream = ShakeXorMolde.iniciarFlujoArchivo(
-    key: key,
-    salt: salt,
-    fileIndex: 0,
-    passphrase: _passphrase,
-  );
   return Future.value([
     for (var i = 0; i < chunks.length; i++)
-      stream.xorNext(chunks[i], chunkIndex: i),
+      ShakeXorMolde.xorIndexedBlock(
+        key: key,
+        salt: salt,
+        fileIndex: 0,
+        blockIndex: i,
+        input: chunks[i],
+      ),
   ]);
 }
 
@@ -290,15 +290,17 @@ Future<Uint8List> _decryptShake({
   required Uint8List salt,
   required List<Uint8List> encrypted,
 }) {
-  final stream = ShakeXorMolde.iniciarFlujoArchivo(
-    key: key,
-    salt: salt,
-    fileIndex: 0,
-    passphrase: _passphrase,
-  );
   final clear = BytesBuilder(copy: false);
   for (var i = 0; i < encrypted.length; i++) {
-    clear.add(stream.xorNext(encrypted[i], chunkIndex: i));
+    clear.add(
+      ShakeXorMolde.xorIndexedBlock(
+        key: key,
+        salt: salt,
+        fileIndex: 0,
+        blockIndex: i,
+        input: encrypted[i],
+      ),
+    );
   }
   return Future.value(clear.takeBytes());
 }
