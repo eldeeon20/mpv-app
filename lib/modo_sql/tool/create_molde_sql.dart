@@ -1077,10 +1077,10 @@ class CreateMoldeSql {
           'mediablock: "$archivo" no figura en el manifiesto',
         ),
       );
-      final fileId = original['fileId'] as int;
+      final idOriginal = original['fileId'] as int;
       fichas = [
         for (final entry in manifest)
-          if (entry['parentId'] == fileId)
+          if (entry['parentId'] == idOriginal)
             _fichaDesdeManifest(entry, molde: molde),
       ];
     } else {
