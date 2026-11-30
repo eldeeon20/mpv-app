@@ -544,6 +544,10 @@ class CreateMoldeSql {
         if (nombreRel.isEmpty) continue;
         final fileIndex = archivosManifiesto.length;
         final tam = await f.length();
+        // Bloque real del archivo: si pesa menos de 16 MiB, el bloque
+        // mide exactamente el archivo (3 KB -> 3 KB, 6 MB -> 6 MB).
+        final trozoArchivo =
+            tam > 0 && tam < trozoClaro ? tam : trozoClaro;
         // Progreso real: el cifrado por trozos no avisa solo.
         // Sin esto la bitácora se queda en "cifrando…" horas.
         log?.call('· [$idx/${fuentes.length}] $nombreRel '
@@ -591,7 +595,7 @@ class CreateMoldeSql {
             passphrase: pass,
             sal: salBytes,
             fileIndex: fileIndex,
-            trozoClaro: trozoClaro,
+            trozoClaro: trozoArchivo,
             origen: f.path,
             destino: temporal.path,
             tamanoEsperado: tam,
@@ -608,7 +612,7 @@ class CreateMoldeSql {
         final hashArchivo = cifradoArchivo.sha256;
         bytesHechos += tam;
         progreso?.call(bytesHechos, totalBytes, nombreRel);
-        final guardado = _largoGuardado(tam, trozoClaro);
+        final guardado = _largoGuardado(tam, trozoArchivo);
         // Sin salt en claro: el offset apunta directo al ciphertext.
         final payloadOffset = offset;
         final tagsF = porArchivo[nombreRel] ?? comunes;
@@ -618,7 +622,7 @@ class CreateMoldeSql {
           'name': nombreRel,
           'offset': payloadOffset,
           'length': tam,
-          if (esV4) 'chunkSize': trozoClaro,
+          if (esV4) 'chunkSize': trozoArchivo,
           'sha256': hashArchivo,
           'format': _formato(nombreRel),
           'modified': fecha,
@@ -639,7 +643,7 @@ class CreateMoldeSql {
             fin: payloadOffset + guardado,
             fecha: fecha,
             tags: tagsF,
-            trozo: trozoClaro,
+            trozo: trozoArchivo,
           ));
         }
         offset = payloadOffset + guardado;
@@ -651,6 +655,11 @@ class CreateMoldeSql {
           );
           for (var i = 0; i < previas.length; i++) {
             final bytes = previas[i];
+            // La previa también usa su tamaño real como bloque.
+            final trozoPrevia =
+                bytes.isNotEmpty && bytes.length < trozoClaro
+                    ? bytes.length
+                    : trozoClaro;
             final nombrePrevia = PreviewMolde.entrada(nombreRel, i);
             final fileIndexPrevia = archivosManifiesto.length;
             final salPreviaHex = esV4 ? nuevoSaltArchivo() : null;
@@ -675,7 +684,7 @@ class CreateMoldeSql {
                 passphrase: pass,
                 sal: salBytes,
                 fileIndex: fileIndexPrevia,
-                trozoClaro: trozoClaro,
+                trozoClaro: trozoPrevia,
                 origen: tmpP.path,
                 destino: temporal.path,
                 tamanoEsperado: bytes.length,
@@ -683,7 +692,7 @@ class CreateMoldeSql {
                 salArchivo: salPrevia,
                 escribirSal: false,
               );
-              final guardadoP = _largoGuardado(bytes.length, trozoClaro);
+              final guardadoP = _largoGuardado(bytes.length, trozoPrevia);
               final payloadOffsetP = offset;
               archivosManifiesto.add({
                 'index': archivosManifiesto.length,
@@ -691,7 +700,7 @@ class CreateMoldeSql {
                 'name': nombrePrevia,
                 'offset': payloadOffsetP,
                 'length': bytes.length,
-                if (esV4) 'chunkSize': trozoClaro,
+                if (esV4) 'chunkSize': trozoPrevia,
                 'sha256': previaCifrada.sha256,
                 'format': 'prev',
                 'modified': fecha,
@@ -708,7 +717,7 @@ class CreateMoldeSql {
                   fin: payloadOffsetP + guardadoP,
                   fecha: fecha,
                   tags: const [],
-                  trozo: trozoClaro,
+                  trozo: trozoPrevia,
                 ));
               }
               offset = payloadOffsetP + guardadoP;
@@ -1428,8 +1437,9 @@ class CreateMoldeSql {
           throw StateError('mediablock: no existe el bloque '
               '"${infoOk.ruta}" ni hay remoto para "$molde"');
         }
-        // UNA llamada por tramo contiguo (500MB no son 300 GETs:
-        // se calcula el span y se parte en casa).
+        // UNA llamada por tramo contiguo, pero nunca más de 16 MiB
+        // por pedido: 40 MB = 16 + 16 + 8, no un GET de 40 MB.
+        const maxSpan = 16 * 1024 * 1024;
         var i = 0;
         while (i < faltan.length) {
           final ini = faltan[i];
@@ -1437,9 +1447,11 @@ class CreateMoldeSql {
           var iniOff = Duro.offsetDe(f.inicio, ini, f.trozo);
           var span = Duro.largoDe(ini, f.tamano, f.trozo);
           while (i + 1 < faltan.length && faltan[i + 1] == fin + 1) {
+            final siguiente = Duro.largoDe(faltan[i + 1], f.tamano, f.trozo);
+            if (span + siguiente > maxSpan) break;
             fin++;
             i++;
-            span += Duro.largoDe(fin, f.tamano, f.trozo);
+            span += siguiente;
           }
           final b = await rem(molde, iniOff, span);
           if (b == null || b.length != span) {
