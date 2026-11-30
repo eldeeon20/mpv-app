@@ -27,16 +27,23 @@ void main() {
       final input = Uint8List.sublistView(largestInput, 0, inputBytes);
       final pointy = _measurePointyCastle(input);
       final hashlibResult = _measureHashlib(input);
+      final hashlibStreamResult = _measureHashlibGenerator(input);
 
       expect(
         hashlibResult.output,
         pointy.output,
         reason: 'SHAKE256 outputs differ for a $inputBytes-byte input',
       );
+      expect(
+        hashlibStreamResult.output,
+        pointy.output,
+        reason: 'Incremental SHAKE256 output differs for a $inputBytes-byte input',
+      );
       outputsByInputSize[inputBytes] = pointy.output;
       results
         ..add(pointy)
-        ..add(hashlibResult);
+        ..add(hashlibResult)
+        ..add(hashlibStreamResult);
     }
 
     expect(_hex(outputsByInputSize[64]!), isNot(_hex(outputsByInputSize[512]!)),
@@ -108,6 +115,34 @@ _ImplementationResult _measureHashlib(Uint8List input) {
 
   return _ImplementationResult(
     name: 'hashlib (one-shot)',
+    inputBytes: input.length,
+    absorbUs: null,
+    totalUs: _median(times),
+    output: output!,
+  );
+}
+
+_ImplementationResult _measureHashlibGenerator(Uint8List input) {
+  final times = <int>[];
+  Uint8List? output;
+
+  for (var repetition = 0; repetition < _repetitions; repetition++) {
+    final watch = Stopwatch()..start();
+    final iterator = hashlib.shake256generator(input).iterator;
+    final currentOutput = Uint8List(_outputSize);
+    for (var i = 0; i < currentOutput.length; i++) {
+      if (!iterator.moveNext()) {
+        throw StateError('SHAKE256 generator ended before its output length');
+      }
+      currentOutput[i] = iterator.current;
+    }
+    watch.stop();
+    times.add(watch.elapsedMicroseconds);
+    output = currentOutput;
+  }
+
+  return _ImplementationResult(
+    name: 'hashlib (byte stream)',
     inputBytes: input.length,
     absorbUs: null,
     totalUs: _median(times),
