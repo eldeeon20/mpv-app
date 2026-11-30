@@ -180,7 +180,7 @@ jobs:
         shell: bash
         run: |
           find "$HOME/.pub-cache/hosted/pub.dev" -path '*/android/build.gradle' -type f | while read -r f; do
-            sed -i -E 's/compileSdkVersion[[:space:]]+[0-9]+/compileSdkVersion 36/g' "$f"
+            sed -i -E 's/compileSdk(Version)?[[:space:]]*=?[[:space:]]*[0-9]+/compileSdkVersion 36/g' "$f"
           done
           echo "compileSdk 36 aplicado a todos los plugins Android"
 
