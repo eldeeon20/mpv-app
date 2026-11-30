@@ -1,0 +1,31 @@
+name: benchmark-mldx
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/benchmark-mldx.yml'
+      - 'test/mldx_benchmark_test.dart'
+      - 'lib/modo_sql/media_server/claves_molde_v3.dart'
+      - 'lib/modo_sql/media_server/shake_xor_molde.dart'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Benchmark MLDX encryption and decryption
+        run: flutter test --reporter expanded test/mldx_benchmark_test.dart
