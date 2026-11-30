@@ -4,11 +4,13 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pointycastle/digests/shake.dart';
 import 'package:pr_app/modo_sql/media_server/claves_molde_v3.dart';
 import 'package:pr_app/modo_sql/media_server/shake_xor_molde.dart';
 
 const _chunkSize = 64 * 1024;
 const _fileSize = 8 * 1024 * 1024;
+const _shakeOutputSize = 8 * 1024 * 1024;
 const _repetitions = 3;
 const _passphrase = 'benchmark-passphrase';
 const _moldName = 'benchmark-mold';
@@ -101,7 +103,55 @@ void main() {
         '${_ms(result.encryptUs)} ms | ${_ms(result.decryptUs)} ms',
       );
     }
+
+    final shakeOutputResults = <_ShakeOutputResult>[
+      for (final requestSize in [4 * 1024, 64 * 1024])
+        await _benchmarkShakeOutput(requestSize),
+    ];
+    expect(
+      shakeOutputResults[1].output,
+      shakeOutputResults[0].output,
+      reason: 'Different request sizes must produce the same SHAKE stream',
+    );
+    print(
+      'SHAKE256 output generation: '
+      '${_shakeOutputSize ~/ (1024 * 1024)} MiB requested incrementally',
+    );
+    print('Request size | calls | median | throughput');
+    for (final result in shakeOutputResults) {
+      print(
+        '${result.requestSize ~/ 1024} KiB | ${result.calls} | '
+        '${_ms(result.medianUs)} ms | '
+        '${_mibPerSecond(_shakeOutputSize, result.medianUs)} MiB/s',
+      );
+    }
   });
+}
+
+Future<_ShakeOutputResult> _benchmarkShakeOutput(int requestSize) async {
+  final seed = utf8.encode('mldx-shake-output-throughput');
+  final times = <int>[];
+  Uint8List? output;
+  final calls = _shakeOutputSize ~/ requestSize;
+
+  for (var repetition = 0; repetition < _repetitions; repetition++) {
+    final digest = SHAKEDigest(256)..update(seed, 0, seed.length);
+    final currentOutput = Uint8List(_shakeOutputSize);
+    final watch = Stopwatch()..start();
+    for (var offset = 0; offset < _shakeOutputSize; offset += requestSize) {
+      digest.doOutput(currentOutput, offset, requestSize);
+    }
+    watch.stop();
+    times.add(watch.elapsedMicroseconds);
+    output = currentOutput;
+  }
+
+  return _ShakeOutputResult(
+    requestSize: requestSize,
+    calls: calls,
+    medianUs: _median(times),
+    output: output!,
+  );
 }
 
 Future<_BenchmarkResult> _benchmark({
@@ -277,6 +327,9 @@ int _median(List<int> values) {
 
 String _ms(int microseconds) => (microseconds / 1000).toStringAsFixed(2);
 
+String _mibPerSecond(int bytes, int microseconds) =>
+    (bytes / (1024 * 1024) * 1000000 / microseconds).toStringAsFixed(2);
+
 class _BenchmarkResult {
   const _BenchmarkResult({
     required this.name,
@@ -291,4 +344,18 @@ class _BenchmarkResult {
   final int deriveDecryptUs;
   final int encryptUs;
   final int decryptUs;
+}
+
+class _ShakeOutputResult {
+  const _ShakeOutputResult({
+    required this.requestSize,
+    required this.calls,
+    required this.medianUs,
+    required this.output,
+  });
+
+  final int requestSize;
+  final int calls;
+  final int medianUs;
+  final Uint8List output;
 }
