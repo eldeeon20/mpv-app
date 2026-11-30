@@ -82,7 +82,7 @@ Future<Stopwatch> _encryptMode({
   final master = mode == 'v3'
       ? await ClavesMoldeV3.derivarMaestra(
           clave: 'benchmark-only password',
-          llaveGlobal: Uint8List.fromList(List<int>.generate(64, (i) => i)),
+          anillo: Uint8List.fromList(List<int>.generate(64, (i) => i)),
           salHex: salt,
         )
       : null;
@@ -105,6 +105,7 @@ Future<Stopwatch> _encryptMode({
           );
     await Duro.cifrarArchivoADiscoHilo(
       claveArchivo: key,
+      passphrase: 'benchmark-only password',
       sal: ShakeXorMolde.salDesdeHex(salt),
       fileIndex: i,
       trozoClaro: Duro.trozoClaro,

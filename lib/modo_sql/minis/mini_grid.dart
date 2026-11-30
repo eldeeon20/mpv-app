@@ -108,7 +108,7 @@ class MiniGrid extends StatelessWidget {
   }
 
   /// Marco común: borde selección + tap + nombre abajo.
-  Widget _cuadro(FichaArchivo f, Widget hijo) {
+  Widget _cuadro(BuildContext context, FichaArchivo f, Widget hijo) {
     return InkWell(
       onTap: () => onTap(f),
       child: Container(
@@ -227,7 +227,7 @@ class MiniGrid extends StatelessWidget {
               final pv = previas[f.nombre];
               if (pv != null && pv.isNotEmpty) {
                 // Grid estatico: fotograma 1 (la transicion es del visor).
-                return _cuadro(f, _estatica(pv.first));
+                return _cuadro(context, f,_estatica(pv.first));
               }
               final mini = minis[f.nombre];
               final Widget hijo;
@@ -268,7 +268,7 @@ class MiniGrid extends StatelessWidget {
                   },
                 );
               }
-              return _cuadro(f, hijo);
+              return _cuadro(context, f,hijo);
             },
           ),
         ),
@@ -290,29 +290,29 @@ class MiniGrid extends StatelessWidget {
                 // el frame llega en fondo sin tocar el original).
                 final u = previaUno[f.nombre];
                 if (u != null) {
-                  return _cuadro(f, _estatica(u));
+                  return _cuadro(context, f,_estatica(u));
                 }
                 final pv = previas[f.nombre];
                 if (pv != null) {
                   // Ya están los 17 (los trajo el visor): frame 1.
                   if (pv.isNotEmpty && esVideo(f)) {
-                    return _cuadro(f, _estatica(pv.first));
+                    return _cuadro(context, f,_estatica(pv.first));
                   }
-                  return _cuadro(f, _TileIcono(f: f, esVideo: esVideo(f)));
+                  return _cuadro(context, f,_TileIcono(f: f, esVideo: esVideo(f)));
                 }
                 return FutureBuilder<Uint8List?>(
                   future: previaUnoDe(f),
                   builder: (_, snap) {
                     if (snap.connectionState != ConnectionState.done) {
                       return _cuadro(
-                          f, _TileIcono(f: f, esVideo: esVideo(f)));
+                          context, f, _TileIcono(f: f, esVideo: esVideo(f)));
                     }
                     final b = snap.data;
                     if (b == null || !esVideo(f)) {
                       return _cuadro(
-                          f, _TileIcono(f: f, esVideo: esVideo(f)));
+                          context, f, _TileIcono(f: f, esVideo: esVideo(f)));
                     }
-                    return _cuadro(f, _estatica(b));
+                    return _cuadro(context, f,_estatica(b));
                   },
                 );
               },

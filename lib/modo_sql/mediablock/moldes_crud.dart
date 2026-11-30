@@ -505,10 +505,6 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       // Prefetch EN ORDEN del nivel actual (los carriles las sacan
       // en orden y el grid se llena sin saltar grillas).
       _preFetchMinis(nombre, info, hijosDe(filas, _rutaExp).directos);
-      if (_recordar) {
-        await ClavesApp().guardar(nombre, _clave);
-        _add('· clave de "$nombre" recordada (cifrada, app local)');
-      }
     } catch (e) {
       _add('✗ abrir: $e');
     }

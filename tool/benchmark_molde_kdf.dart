@@ -34,7 +34,7 @@ Future<void> main(List<String> args) async {
   final timerV3 = Stopwatch()..start();
   final master = await ClavesMoldeV3.derivarMaestra(
     clave: password,
-    llaveGlobal: globalKey,
+    anillo: globalKey,
     salHex: salt,
   );
   for (var i = 0; i < fileCount; i++) {

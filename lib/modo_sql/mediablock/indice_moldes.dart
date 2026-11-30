@@ -151,9 +151,6 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
               sal: '${h['sal'] ?? ''}',
               passMolde: passMolde,
             );
-            if (_recordar && passMolde.isNotEmpty) {
-              await ClavesApp().guardar(nombre, passMolde);
-            }
             _add('✓ "$nombre" al índice');
             await _refrescarMoldes();
           } catch (e) {
@@ -175,9 +172,6 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
       return;
     }
     var passMolde = _passPorMolde[nombre] ?? '';
-    if (passMolde.isEmpty) {
-      passMolde = await ClavesApp().leer(nombre) ?? '';
-    }
     if (passMolde.isEmpty) passMolde = _passMoldeCtrl.text;
     if (passMolde.isEmpty) passMolde = _clave;
     if (passMolde.isEmpty) {
@@ -302,7 +296,6 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
         claveSql: _clave.isEmpty ? 'x' : _clave,
         passIndice: await _passIndice(),
       );
-      await ClavesApp().borrar(nombre);
       // Sin caché vieja: los offsets del .mld borrado envenenan.
       if (_sesionCache.abierta) {
         await TrozoCache.limpiarMoldeDe(_sesionCache, nombre);

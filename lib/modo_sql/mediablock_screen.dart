@@ -30,6 +30,7 @@ import 'lista/rango_logica.dart';
 import 'moldes/form_crear.dart';
 import 'moldes/indexar_dialog.dart';
 import 'moldes/lista_moldes.dart';
+import 'moldes/panel_master.dart';
 import 'moldes/tags_dialog.dart';
 import 'media_server/media_server.dart';
 import 'media_server/shake_xor_molde.dart';
@@ -116,9 +117,6 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
 
   /// Tope RAM total (previas+stash+minis) según memoria libre.
   int _topeRamBytes = 1024 * 1024 * 1024;
-
-  /// Recordar clave cifrada en la SQL local de la app.
-  bool _recordar = true;
 
   /// Bytes completos memoizados para el visor (clase).
   final _completos = CargadorCompleto();
@@ -626,6 +624,8 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
               maxHilos: _minis.maxEnVuelo,
               scrollable: false,
             ),
+            const SizedBox(height: 8),
+            const PanelMaster(),
           ],
         ),
       ),
@@ -871,14 +871,6 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
         campoTexto(_indiceCtrl, 'clave del ÍNDICE (propia)', oculto: true),
         const SizedBox(height: 6),
         campoTexto(_claveCtrl, 'contraseña del SQL', oculto: true),
-        CheckboxListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Recordar clave (cifrada, app local)',
-              style: TextStyle(fontSize: 12)),
-          value: _recordar,
-          onChanged: (v) => setState(() => _recordar = v ?? true),
-        ),
         FilledButton.tonalIcon(
           onPressed: _indexarCarpeta,
           icon: const Icon(Icons.folder_open_rounded, size: 18),
