@@ -130,6 +130,72 @@ class Indice {
         );
       }
     }
+    // Destinos por molde: una fila por molde + cuenta (varias cuentas).
+    // `prioridad` 0 = de ahí se baja primero.
+    db.execute('CREATE TABLE IF NOT EXISTS indice_destinos('
+        'nombre TEXT NOT NULL, provider TEXT NOT NULL, '
+        "account_id TEXT NOT NULL DEFAULT '', "
+        'prioridad INTEGER NOT NULL DEFAULT 0, '
+        'repo TEXT, token TEXT, chat_id TEXT, '
+        'manifest_file_id TEXT, manifest_message_id INTEGER, '
+        'mld_size INTEGER, sql_file_id TEXT, sql_message_id INTEGER, '
+        'sql_size INTEGER, updated_at INTEGER, '
+        'PRIMARY KEY(nombre, provider, account_id));');
+    // Migración única: lo que ya había (1 HF + 1 Telegram por molde)
+    // pasa a ser el destino prioridad 0. No se pierde nada.
+    final yaMigrado = db.select(
+      'SELECT migration FROM config_migrations WHERE migration = ?;',
+      ['destinos_v1'],
+    );
+    if (yaMigrado.isEmpty) {
+      for (final r in db.select(
+          "SELECT nombre, hf_repo, hf_token FROM indice "
+          "WHERE COALESCE(hf_repo, '') != '' AND COALESCE(hf_token, '') != '';")) {
+        final repo = '${r['hf_repo']}';
+        db.execute(
+          'INSERT OR IGNORE INTO indice_destinos'
+          '(nombre, provider, account_id, prioridad, repo, token, updated_at) '
+          'VALUES (?, ?, ?, 0, ?, ?, ?);',
+          [
+            r['nombre'],
+            'huggingface',
+            'hf_legacy_${base64Url.encode(utf8.encode(repo))}',
+            repo,
+            '${r['hf_token']}',
+            DateTime.now().millisecondsSinceEpoch,
+          ],
+        );
+      }
+      for (final r in db.select(
+          'SELECT nombre, account_id, chat_id, manifest_file_id, '
+          'manifest_message_id, mld_size, sql_file_id, sql_message_id, '
+          'sql_size FROM indice_telegram;')) {
+        db.execute(
+          'INSERT OR IGNORE INTO indice_destinos'
+          '(nombre, provider, account_id, prioridad, chat_id, '
+          'manifest_file_id, manifest_message_id, mld_size, sql_file_id, '
+          'sql_message_id, sql_size, updated_at) '
+          'VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?);',
+          [
+            r['nombre'],
+            'telegram_bot',
+            '${r['account_id'] ?? ''}',
+            '${r['chat_id'] ?? ''}',
+            '${r['manifest_file_id'] ?? ''}',
+            (r['manifest_message_id'] as int?) ?? 0,
+            (r['mld_size'] as int?) ?? 0,
+            '${r['sql_file_id'] ?? ''}',
+            (r['sql_message_id'] as int?) ?? 0,
+            (r['sql_size'] as int?) ?? 0,
+            DateTime.now().millisecondsSinceEpoch,
+          ],
+        );
+      }
+      db.execute(
+        'INSERT OR IGNORE INTO config_migrations(migration) VALUES (?);',
+        ['destinos_v1'],
+      );
+    }
     // Migración: índices viejos sin columnas nuevas.
     final cols = {
       for (final r in db.select('PRAGMA table_info(indice);'))
@@ -367,6 +433,22 @@ class Indice {
         // se muestra la ruta real (el índice es solo una pista).
         final sql = await _resolverRuta('${r['sql'] ?? ''}', nombre, 'db');
         final mld = await _resolverRuta('${r['mld'] ?? ''}', nombre, 'mld');
+        // El destino con prioridad 0 manda para abrir/bajar de la nube.
+        var hfRepo = '${r['hf_repo'] ?? ''}';
+        var hfToken = '${r['hf_token'] ?? ''}';
+        try {
+          final dest = caja.db.select(
+            'SELECT repo, token FROM indice_destinos '
+            'WHERE nombre = ? AND provider = ? '
+            "AND COALESCE(repo, '') != '' "
+            'ORDER BY prioridad ASC, updated_at ASC LIMIT 1;',
+            [nombre, 'huggingface'],
+          );
+          if (dest.isNotEmpty) {
+            hfRepo = '${dest.first['repo'] ?? ''}';
+            hfToken = '${dest.first['token'] ?? ''}';
+          }
+        } catch (_) {}
         out.add({
           'nombre': nombre,
           'db': sql,
@@ -525,6 +607,181 @@ class Indice {
       hashSql: '${ent['hash_sql'] ?? ''}',
       carpeta: '${ent['carpeta'] ?? ''}',
     );
+    // Queda registrado como destino de ESE molde (varias cuentas).
+    await guardarDestino(
+      pass: pass,
+      nombre: nombre,
+      provider: 'huggingface',
+      accountId: await cuentaIdDeRepo(pass, hfRepo),
+      repo: hfRepo,
+      token: hfToken,
+    );
+  }
+
+  /// account_id de la cuenta HF que apunta a [repo] (o uno propio).
+  static Future<String> cuentaIdDeRepo(String pass, String repo) async {
+    final caja = await _caja(pass);
+    try {
+      final r = caja.db.select(
+        'SELECT account_id FROM cloud_accounts '
+        "WHERE provider = 'huggingface' AND destination = ? LIMIT 1;",
+        [repo],
+      );
+      if (r.isNotEmpty && '${r.first['account_id'] ?? ''}'.isNotEmpty) {
+        return '${r.first['account_id']}';
+      }
+    } catch (_) {
+      // sin cuentas todavía: se usa un id propio del repo.
+    } finally {
+      caja.cerrar();
+    }
+    return 'hf_manual_${base64Url.encode(utf8.encode(repo))}';
+  }
+
+  /// Destinos (cuentas) de un molde, en orden de prioridad.
+  static Future<List<Map<String, Object?>>> destinosMolde({
+    required String pass,
+    required String nombre,
+    String? provider,
+  }) async {
+    final caja = await _caja(pass);
+    try {
+      final rows = caja.db.select(
+        'SELECT nombre, provider, account_id, prioridad, repo, token, '
+        'chat_id, manifest_file_id, manifest_message_id, mld_size, '
+        'sql_file_id, sql_message_id, sql_size, updated_at '
+        'FROM indice_destinos WHERE nombre = ?'
+        "${provider == null ? '' : ' AND provider = ?'} "
+        'ORDER BY prioridad ASC, updated_at ASC;',
+        [nombre, if (provider != null) provider],
+      );
+      return [
+        for (final r in rows)
+          {
+            'nombre': '${r['nombre'] ?? ''}',
+            'provider': '${r['provider'] ?? ''}',
+            'account_id': '${r['account_id'] ?? ''}',
+            'prioridad': (r['prioridad'] as int?) ?? 0,
+            'repo': '${r['repo'] ?? ''}',
+            'token': '${r['token'] ?? ''}',
+            'chat_id': '${r['chat_id'] ?? ''}',
+            'manifest_file_id': '${r['manifest_file_id'] ?? ''}',
+            'manifest_message_id': (r['manifest_message_id'] as int?) ?? 0,
+            'mld_size': (r['mld_size'] as int?) ?? 0,
+            'sql_file_id': '${r['sql_file_id'] ?? ''}',
+            'sql_message_id': (r['sql_message_id'] as int?) ?? 0,
+            'sql_size': (r['sql_size'] as int?) ?? 0,
+            'updated_at': (r['updated_at'] as int?) ?? 0,
+          },
+      ];
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  /// Agrega/actualiza un destino del molde. Si es nuevo, va al final
+  /// (prioridad = último + 1); si ya existía, conserva su prioridad.
+  static Future<void> guardarDestino({
+    required String pass,
+    required String nombre,
+    required String provider,
+    String accountId = '',
+    int? prioridad,
+    String repo = '',
+    String token = '',
+    String chatId = '',
+    String manifestFileId = '',
+    int manifestMessageId = 0,
+    int mldSize = 0,
+    String sqlFileId = '',
+    int sqlMessageId = 0,
+    int sqlSize = 0,
+  }) async {
+    final caja = await _caja(pass);
+    try {
+      var p = prioridad;
+      final ex = caja.db.select(
+        'SELECT prioridad FROM indice_destinos '
+        'WHERE nombre = ? AND provider = ? AND account_id = ?;',
+        [nombre, provider, accountId],
+      );
+      if (p == null) {
+        if (ex.isNotEmpty) {
+          p = (ex.first['prioridad'] as int?) ?? 0;
+        } else {
+          final mx = caja.db.select(
+            'SELECT COALESCE(MAX(prioridad), -1) + 1 AS p '
+            'FROM indice_destinos WHERE nombre = ? AND provider = ?;',
+            [nombre, provider],
+          );
+          p = (mx.first['p'] as int?) ?? 0;
+        }
+      }
+      caja.db.execute(
+        'INSERT OR REPLACE INTO indice_destinos'
+        '(nombre, provider, account_id, prioridad, repo, token, chat_id, '
+        'manifest_file_id, manifest_message_id, mld_size, sql_file_id, '
+        'sql_message_id, sql_size, updated_at) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
+        [
+          nombre,
+          provider,
+          accountId,
+          p,
+          repo,
+          token,
+          chatId,
+          manifestFileId,
+          manifestMessageId,
+          mldSize,
+          sqlFileId,
+          sqlMessageId,
+          sqlSize,
+          DateTime.now().millisecondsSinceEpoch,
+        ],
+      );
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  static Future<void> quitarDestino({
+    required String pass,
+    required String nombre,
+    required String provider,
+    required String accountId,
+  }) async {
+    final caja = await _caja(pass);
+    try {
+      caja.db.execute(
+        'DELETE FROM indice_destinos '
+        'WHERE nombre = ? AND provider = ? AND account_id = ?;',
+        [nombre, provider, accountId],
+      );
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  /// Reordena: el primero de [accountIds] queda con prioridad 0.
+  static Future<void> reordenarDestinos({
+    required String pass,
+    required String nombre,
+    required String provider,
+    required List<String> accountIds,
+  }) async {
+    final caja = await _caja(pass);
+    try {
+      for (var i = 0; i < accountIds.length; i++) {
+        caja.db.execute(
+          'UPDATE indice_destinos SET prioridad = ? '
+          'WHERE nombre = ? AND provider = ? AND account_id = ?;',
+          [i, nombre, provider, accountIds[i]],
+        );
+      }
+    } finally {
+      caja.cerrar();
+    }
   }
 
   /// Guarda el repo+token PROPIOS del índice (aparte de los moldes).
@@ -776,6 +1033,29 @@ class Indice {
   }) async {
     final caja = await _caja(pass);
     try {
+      // Prioridad 0 = de esa cuenta se baja primero.
+      final destinos = caja.db.select(
+        'SELECT account_id, chat_id, manifest_file_id, manifest_message_id, '
+        'mld_size, sql_file_id, sql_message_id, sql_size, updated_at '
+        'FROM indice_destinos WHERE nombre = ? AND provider = ? '
+        'ORDER BY prioridad ASC, updated_at ASC LIMIT 1;',
+        [nombre, 'telegram_bot'],
+      );
+      if (destinos.isNotEmpty) {
+        final row = destinos.first;
+        return {
+          'modo': 'bot',
+          'account_id': '${row['account_id'] ?? ''}',
+          'chat_id': '${row['chat_id'] ?? ''}',
+          'manifest_file_id': '${row['manifest_file_id'] ?? ''}',
+          'manifest_message_id': (row['manifest_message_id'] as int?) ?? 0,
+          'mld_size': (row['mld_size'] as int?) ?? 0,
+          'sql_file_id': '${row['sql_file_id'] ?? ''}',
+          'sql_message_id': (row['sql_message_id'] as int?) ?? 0,
+          'sql_size': (row['sql_size'] as int?) ?? 0,
+          'updated_at': (row['updated_at'] as int?) ?? 0,
+        };
+      }
       final rows = caja.db.select(
         'SELECT modo, account_id, chat_id, manifest_file_id, manifest_message_id, '
         'mld_size, sql_file_id, sql_message_id, sql_size, updated_at '

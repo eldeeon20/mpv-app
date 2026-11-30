@@ -5,7 +5,6 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:hashlib/hashlib.dart' as hashlib;
-import 'package:pointycastle/digests/sha256.dart';
 
 /// Primitives and framing for the SHAKE256-XOR mold format.
 class ShakeXorMolde {
@@ -478,22 +477,11 @@ class ShakeXorMolde {
   }
 
   static Future<String> sha256Archivo(String path) async {
-    final file = File(path).openSync(mode: FileMode.read);
-    final digest = SHA256Digest();
-    try {
-      while (true) {
-        final chunk = file.readSync(64 * 1024);
-        if (chunk.isEmpty) break;
-        digest.update(chunk, 0, chunk.length);
-      }
-      final output = Uint8List(32);
-      digest.doFinal(output, 0);
-      return output
-          .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-          .join();
-    } finally {
-      file.closeSync();
-    }
+    // hashlib (rápido) en vez de pointycastle: un SHA-256 por archivo.
+    final digest = await hashlib.sha256.file(File(path));
+    return digest.bytes
+        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+        .join();
   }
 
   static Future<String> sha256Bytes(List<int> bytes) async {

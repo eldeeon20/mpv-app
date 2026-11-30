@@ -38,13 +38,14 @@ dependencies:
   # Previas del molde en AVIF (libavif): solo la previa, el original intacto.
   flutter_avif: ^3.1.0
   hashlib: ^2.4.4
-  pointycastle: ^4.0.0
   handy_tdlib: 2.3.10
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
+  # Solo benchmarks (test/): la app ya no usa pointycastle.
+  pointycastle: ^4.0.0
 
 flutter:
   uses-material-design: true

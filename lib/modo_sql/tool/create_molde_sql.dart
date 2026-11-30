@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
@@ -412,6 +413,8 @@ class CreateMoldeSql {
     // los videos quedan sin previas (icono+formato).
     CapturaVideo? captura,
     void Function(String s)? log,
+    // Progreso real por bytes: (hechos, total, archivo actual).
+    void Function(int hechos, int total, String archivo)? progreso,
   }) async {
     MediaBase.exigirNombre('molde', nombre);
     if (clave.isEmpty) {
@@ -455,6 +458,12 @@ class CreateMoldeSql {
     if (fuentes.isEmpty) {
       throw StateError('mediablock: "$origenDir" no trae archivos');
     }
+    // Total de bytes para la barra de progreso (solo metadata).
+    var totalBytes = 0;
+    for (final f in fuentes) {
+      totalBytes += await f.length();
+    }
+    var bytesHechos = 0;
 
     final destino = await MediaBase.archivoMolde(nombre);
     if (await destino.exists()) {
@@ -534,11 +543,11 @@ class CreateMoldeSql {
         if (nombreRel.isEmpty) continue;
         final fileIndex = archivosManifiesto.length;
         final tam = await f.length();
-        final hashArchivo = await ShakeXorMolde.sha256Archivo(f.path);
         // Progreso real: el cifrado por trozos no avisa solo.
         // Sin esto la bitácora se queda en "cifrando…" horas.
         log?.call('· [$idx/${fuentes.length}] $nombreRel '
             '(${(tam / 1048576).toStringAsFixed(1)}MB)');
+        progreso?.call(bytesHechos, totalBytes, nombreRel);
         final fecha = (await f.lastModified()).millisecondsSinceEpoch;
         final idOriginal = fileId++;
         final salArchivoHex = esV4 ? nuevoSaltArchivo() : null;
@@ -564,18 +573,39 @@ class CreateMoldeSql {
                     nombre: nombreRel,
                     salHex: sal,
                   );
-        await Duro.cifrarArchivoADiscoHilo(
-          claveArchivo: claveArchivo,
-          passphrase: pass,
-          sal: salBytes,
-          fileIndex: fileIndex,
-          trozoClaro: trozoClaro,
-          origen: f.path,
-          destino: temporal.path,
-          tamanoEsperado: tam,
-          modo: cifrado,
-          salArchivo: salArchivoBytes,
-        );
+        final puerto = ReceivePort();
+        final sub = puerto.listen((v) {
+          if (v is int && totalBytes > 0) {
+            progreso?.call(
+              (bytesHechos + v).clamp(0, totalBytes),
+              totalBytes,
+              nombreRel,
+            );
+          }
+        });
+        late final ({int bytes, String sha256}) cifradoArchivo;
+        try {
+          cifradoArchivo = await Duro.cifrarArchivoADiscoHilo(
+            claveArchivo: claveArchivo,
+            passphrase: pass,
+            sal: salBytes,
+            fileIndex: fileIndex,
+            trozoClaro: trozoClaro,
+            origen: f.path,
+            destino: temporal.path,
+            tamanoEsperado: tam,
+            modo: cifrado,
+            salArchivo: salArchivoBytes,
+            progreso: puerto.sendPort,
+          );
+        } finally {
+          await sub.cancel();
+          puerto.close();
+        }
+        // El SHA-256 salió de la MISMA pasada del cifrado.
+        final hashArchivo = cifradoArchivo.sha256;
+        bytesHechos += tam;
+        progreso?.call(bytesHechos, totalBytes, nombreRel);
         final guardado = _largoGuardado(tam, trozoClaro);
         final payloadOffset =
             offset + (salArchivoBytes == null ? 0 : salArchivoBytes.length);
@@ -638,7 +668,7 @@ class CreateMoldeSql {
             );
             try {
               await tmpP.writeAsBytes(bytes, flush: true);
-              await Duro.cifrarArchivoADiscoHilo(
+              final previaCifrada = await Duro.cifrarArchivoADiscoHilo(
                 claveArchivo: clavePrevia,
                 passphrase: pass,
                 sal: salBytes,
@@ -660,7 +690,7 @@ class CreateMoldeSql {
                 'offset': payloadOffsetP,
                 'length': bytes.length,
                 if (esV4) 'chunkSize': trozoClaro,
-                'sha256': await ShakeXorMolde.sha256Bytes(bytes),
+                'sha256': previaCifrada.sha256,
                 'format': 'prev',
                 'modified': fecha,
                 if (!esV4) 'tags': const <String>[],
@@ -797,6 +827,7 @@ class CreateMoldeSql {
       }
       recordarPassMolde(nombre, pass);
       reloj.stop();
+      progreso?.call(totalBytes, totalBytes, '');
       log?.call('⏱ fin ${DateTime.now().toIso8601String()} · '
           '${reloj.elapsedMilliseconds} ms · modo $cifrado');
       return hechoN;

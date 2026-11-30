@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:hashlib/hashlib.dart' as hashlib;
 
 import 'shake_xor_molde.dart';
 
@@ -12,7 +13,7 @@ import 'shake_xor_molde.dart';
 class Duro {
   Duro._();
 
-  static const trozoClaro = 8 * 1024 * 1024;
+  static const trozoClaro = 16 * 1024 * 1024;
   static const overhead = 0;
   static const modoV3 = ShakeXorMolde.legacyMarker;
   static const modoV4 = ShakeXorMolde.marker;
@@ -78,7 +79,7 @@ class Duro {
 
   /// Cifra en un isolate y agrega cada paquete al archivo de destino.
   /// La memoria usada queda limitada a un trozo claro y uno cifrado.
-  static Future<int> cifrarArchivoADiscoHilo({
+  static Future<({int bytes, String sha256})> cifrarArchivoADiscoHilo({
     required Uint8List claveArchivo,
     required String passphrase,
     required Uint8List sal,
@@ -89,7 +90,8 @@ class Duro {
     required int tamanoEsperado,
     String modo = modoV3,
     Uint8List? salArchivo,
-  }) {
+    SendPort? progreso,
+  }) async {
     final origenAbs = File(origen).absolute.path;
     final destinoAbs = File(destino).absolute.path;
     final mismoArchivo = Platform.isWindows
@@ -98,7 +100,7 @@ class Duro {
     if (mismoArchivo) {
       throw ArgumentError('mediablock: origen y destino no pueden coincidir');
     }
-    return Isolate.run(() => _cifrarArchivoADisco({
+    final r = await Isolate.run(() => _cifrarArchivoADisco({
           'clave': claveArchivo,
           'passphrase': passphrase,
           'sal': sal,
@@ -109,7 +111,9 @@ class Duro {
           'origen': origen,
           'destino': destino,
           'tamanoEsperado': tamanoEsperado,
+          'progreso': progreso,
         }));
+    return (bytes: r['bytes'] as int, sha256: r['sha256'] as String);
   }
 
   /// Descifra un rango en HILO aparte para no bloquear el hilo UI.
@@ -340,10 +344,14 @@ Future<Uint8List> _derivarHilo(Map<String, Object?> m) async {
 }
 
 /// Procesa un archivo a la vez; nunca conserva la lista de paquetes cifrados.
-Future<int> _cifrarArchivoADisco(Map<String, Object?> m) async {
+Future<Map<String, Object?>> _cifrarArchivoADisco(
+    Map<String, Object?> m) async {
   final tamanoEsperado = m['tamanoEsperado'] as int;
   final modo = m['modo'] as String;
   final fileSalt = m['salArchivo'] as Uint8List?;
+  // SHA-256 del archivo ENTERO, calculado en la misma pasada del cifrado.
+  final digest = hashlib.sha256.createSink();
+  final progreso = m['progreso'] as SendPort?;
   if (modo != Duro.modoV3 && modo != Duro.modoV4) {
     throw ArgumentError.value(modo, 'modo', 'modo de cifrado no soportado');
   }
@@ -373,6 +381,7 @@ Future<int> _cifrarArchivoADisco(Map<String, Object?> m) async {
     while (true) {
       final trozo = entrada.readSync(m['trozo'] as int);
       if (trozo.isEmpty) break;
+      digest.add(trozo);
       final paquete = stream == null
           ? ShakeXorMolde.xorIndexedBlock(
               key: m['clave'] as Uint8List,
@@ -385,6 +394,7 @@ Future<int> _cifrarArchivoADisco(Map<String, Object?> m) async {
       archivoSalida.writeFromSync(paquete);
       procesado += trozo.length;
       indice++;
+      progreso?.send(procesado);
     }
     if (procesado != tamanoEsperado) {
       throw StateError(
@@ -392,7 +402,10 @@ Future<int> _cifrarArchivoADisco(Map<String, Object?> m) async {
         '($procesado bytes leídos, $tamanoEsperado esperados)',
       );
     }
-    return procesado;
+    return {
+      'bytes': procesado,
+      'sha256': digest.digest().hex(),
+    };
   } finally {
     try {
       entrada.closeSync();

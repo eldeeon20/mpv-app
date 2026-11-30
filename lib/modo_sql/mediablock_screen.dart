@@ -196,12 +196,20 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   /// bitácora de Moldes y parecía que "no hacía nada").
   String _crearEstado = '';
 
+  /// Progreso de creación: bytes hechos/total, archivo actual y reloj.
+  int _crearHechos = 0;
+  int _crearTotal = 0;
+  String _crearArchivo = '';
+  DateTime? _crearInicio;
+  Timer? _crearReloj;
+
   /// Zona: explorador del molde (ver mediablock/archivos.dart).
   /// Ruta dentro del molde (explorador). Se limpia al abrir.
   List<String> _rutaExp = const [];
 
   @override
   void dispose() {
+    _crearReloj?.cancel();
     _filtroT?.cancel();
     _tagFiltroCtrl.removeListener(_filtroCambio);
     _tabs.removeListener(_alCambiarTab);
@@ -849,6 +857,10 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
       carpetaIndice: _carpetaIndiceCtrl,
       creando: _creando,
       estado: _crearEstado,
+      progresoHechos: _crearHechos,
+      progresoTotal: _crearTotal,
+      archivoActual: _crearArchivo,
+      inicio: _crearInicio,
       onElegir: _elegirCarpeta,
       onCrear: _crear,
     );

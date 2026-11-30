@@ -8,6 +8,10 @@ extension MoldesCrudExt on _MediaBlockScreenState {
     setState(() {
       _creando = true;
       _crearEstado = '· pidiendo permiso…';
+      _crearHechos = 0;
+      _crearTotal = 0;
+      _crearArchivo = '';
+      _crearInicio = DateTime.now();
     });
     if (!await accesoCarpeta()) {
       const m = '✗ sin permiso: dale acceso total en '
@@ -22,6 +26,10 @@ extension MoldesCrudExt on _MediaBlockScreenState {
     }
     if (!mounted) return;
     setState(() => _crearEstado = '· cifrando…');
+    _crearReloj?.cancel();
+    _crearReloj = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _creando) setState(() {});
+    });
     try {
       final tags = _tagsCtrl.text
           .split(',')
@@ -39,6 +47,14 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         passIndice: await _passIndice(),
         captura: _captura,
         log: _add,
+        progreso: (hechos, total, archivo) {
+          if (!mounted) return;
+          setState(() {
+            _crearHechos = hechos;
+            _crearTotal = total;
+            _crearArchivo = archivo;
+          });
+        },
       );
       _add('✓ molde "$nombre.mld" con $n archivos '
           '(uno solo, primero en 0)');
@@ -74,6 +90,8 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       if (!mounted) return;
       setState(() => _crearEstado = '✗ crear: $e');
     }
+    _crearReloj?.cancel();
+    _crearReloj = null;
     if (mounted) setState(() => _creando = false);
   }
 

@@ -17,6 +17,10 @@ class FormCrear extends StatelessWidget {
   final TextEditingController carpetaIndice;
   final bool creando;
   final String estado;
+  final int progresoHechos;
+  final int progresoTotal;
+  final String archivoActual;
+  final DateTime? inicio;
   final VoidCallback onElegir;
   final VoidCallback onCrear;
   final ValueChanged<String> onModoCifradoChanged;
@@ -32,6 +36,10 @@ class FormCrear extends StatelessWidget {
     required this.carpetaIndice,
     required this.creando,
     required this.estado,
+    required this.progresoHechos,
+    required this.progresoTotal,
+    required this.archivoActual,
+    required this.inicio,
     required this.onElegir,
     required this.onCrear,
     required this.onModoCifradoChanged,
@@ -90,11 +98,38 @@ class FormCrear extends StatelessWidget {
           icon: const Icon(Icons.archive_rounded, size: 18),
           label: Text(creando ? 'cifrando…' : 'Crear molde'),
         ),
+        if (creando) ...[
+          const SizedBox(height: 8),
+          LinearProgressIndicator(
+            value: progresoTotal > 0
+                ? (progresoHechos / progresoTotal).clamp(0.0, 1.0)
+                : null,
+          ),
+          const SizedBox(height: 4),
+          Text(_detalleProgreso(), style: const TextStyle(fontSize: 12)),
+        ],
         if (estado.isNotEmpty) ...[
           const SizedBox(height: 6),
           SelectableText(estado, style: const TextStyle(fontSize: 12)),
         ],
       ],
     );
+  }
+
+  String _detalleProgreso() {
+    final pct = progresoTotal > 0
+        ? ((progresoHechos / progresoTotal) * 100)
+            .clamp(0, 100)
+            .toStringAsFixed(0)
+        : '0';
+    var seg = 0;
+    if (inicio != null) {
+      seg = DateTime.now().difference(inicio!).inSeconds;
+      if (seg < 0) seg = 0;
+    }
+    final mm = (seg ~/ 60).toString().padLeft(2, '0');
+    final ss = (seg % 60).toString().padLeft(2, '0');
+    return '$pct% · $mm:$ss'
+        '${archivoActual.isNotEmpty ? ' · $archivoActual' : ''}';
   }
 }

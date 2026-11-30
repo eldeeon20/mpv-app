@@ -1,16 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
-import 'package:pointycastle/export.dart'
-    show
-        AEADParameters,
-        AESEngine,
-        GCMBlockCipher,
-        InvalidCipherTextException,
-        KeyParameter;
 
 /// Cifrado fuerte de archivos (AES-256-GCM + PBKDF2-HMAC-SHA256).
 ///
@@ -27,7 +21,6 @@ class CryptoVault {
   static const int _nonceLen = 12;
   static const int _tagLen = 16;
   static const int _headerLen = 4 + 1 + _saltLen + _nonceLen;
-  static const int _streamChunkSize = 1024 * 1024;
   static const int _kdfIterations = 200000;
 
   static final AesGcm _algo = AesGcm.with256bits();
@@ -117,60 +110,46 @@ class CryptoVault {
       throw FormatException('Envelope PRBX truncado');
     }
 
-    final raf = input.openSync(mode: FileMode.read);
-    RandomAccessFile? waf;
     File? temp;
     var published = false;
     try {
-      final header = _readExactSync(raf, _headerLen);
-      if (!_hasMagic(header)) {
+      final data = await input.readAsBytes();
+      if (!_hasMagic(data)) {
         throw FormatException('No es un envelope PRBX');
       }
-      if (header[4] != _version) {
-        throw FormatException('Versión PRBX no soportada: ${header[4]}');
+      if (data[4] != _version) {
+        throw FormatException('Versión PRBX no soportada: ${data[4]}');
       }
-      final salt = Uint8List.sublistView(header, 5, 5 + _saltLen);
-      final nonce = Uint8List.sublistView(header, 5 + _saltLen);
+      final salt = Uint8List.sublistView(data, 5, 5 + _saltLen);
+      final nonce = Uint8List.sublistView(data, _headerLen - _nonceLen);
       final key = await _deriveKey(passphrase, salt);
-      final keyBytes = Uint8List.fromList(await key.extractBytes());
-      final cipher = GCMBlockCipher(AESEngine())
-        ..init(
-          false,
-          AEADParameters<KeyParameter>(
-            KeyParameter(keyBytes),
-            _tagLen * 8,
-            nonce,
-            Uint8List(0),
-          ),
+      final cipherText = Uint8List.sublistView(
+        data,
+        _headerLen,
+        data.length - _tagLen,
+      );
+      final mac = Mac(Uint8List.sublistView(data, data.length - _tagLen));
+
+      late final List<int> clear;
+      try {
+        clear = await _algo.decrypt(
+          SecretBox(cipherText, nonce: nonce, mac: mac),
+          secretKey: key,
         );
+      } on SecretBoxAuthenticationError catch (e) {
+        throw FormatException(
+          'Autenticación PRBX fallida '
+          '(clave incorrecta o datos alterados): $e',
+        );
+      }
 
       temp = await _createTempFile(File(outputPath));
-      waf = temp.openSync(mode: FileMode.write);
-      var remaining = inputLength - _headerLen;
-      while (remaining > 0) {
-        final chunk = _readExactSync(
-          raf,
-          remaining < _streamChunkSize ? remaining : _streamChunkSize,
-        );
-        remaining -= chunk.length;
-        final out = Uint8List(chunk.length + 32);
-        final written = cipher.processBytes(
-          chunk,
-          0,
-          chunk.length,
-          out,
-          0,
-        );
-        if (written > 0) waf.writeFromSync(out, 0, written);
+      final raf = temp.openSync(mode: FileMode.write);
+      try {
+        raf.writeFromSync(clear);
+      } finally {
+        raf.closeSync();
       }
-
-      final tail = Uint8List(32);
-      final tailLength = cipher.doFinal(tail, 0);
-      if (tailLength > 0) waf.writeFromSync(tail, 0, tailLength);
-
-      final outputHandle = waf;
-      outputHandle.closeSync();
-      waf = null;
       if (await File(outputPath).exists()) {
         throw FileSystemException(
           'El archivo destino ya existe',
@@ -180,13 +159,7 @@ class CryptoVault {
       await temp.rename(outputPath);
       published = true;
       return outputPath;
-    } on InvalidCipherTextException catch (e) {
-      throw FormatException(
-        'Autenticación PRBX fallida (clave incorrecta o datos alterados): $e',
-      );
     } finally {
-      raf.closeSync();
-      waf?.closeSync();
       if (!published && temp != null && await temp.exists()) {
         await temp.delete();
       }
@@ -208,17 +181,6 @@ class CryptoVault {
     final salt = _random(_saltLen);
     final nonce = Uint8List.fromList(_algo.newNonce());
     final key = await _deriveKey(passphrase, salt);
-    final keyBytes = Uint8List.fromList(await key.extractBytes());
-    final cipher = GCMBlockCipher(AESEngine())
-      ..init(
-        true,
-        AEADParameters<KeyParameter>(
-          KeyParameter(keyBytes),
-          _tagLen * 8,
-          nonce,
-          Uint8List(0),
-        ),
-      );
     final header = Uint8List.fromList([
       ..._magic,
       _version,
@@ -226,35 +188,20 @@ class CryptoVault {
       ...nonce,
     ]);
 
-    final raf = input.openSync(mode: FileMode.read);
-    RandomAccessFile? waf;
     File? temp;
     var published = false;
     try {
+      final plain = await input.readAsBytes();
+      final box = await _algo.encrypt(plain, secretKey: key, nonce: nonce);
       temp = await _createTempFile(File(outputPath));
-      waf = temp.openSync(mode: FileMode.write);
-      waf.writeFromSync(header);
-      while (true) {
-        final chunk = raf.readSync(_streamChunkSize);
-        if (chunk.isEmpty) break;
-        final out = Uint8List(chunk.length + 32);
-        final written = cipher.processBytes(
-          chunk,
-          0,
-          chunk.length,
-          out,
-          0,
-        );
-        if (written > 0) waf.writeFromSync(out, 0, written);
+      final raf = temp.openSync(mode: FileMode.write);
+      try {
+        raf.writeFromSync(header);
+        raf.writeFromSync(box.cipherText);
+        raf.writeFromSync(box.mac.bytes);
+      } finally {
+        raf.closeSync();
       }
-
-      final tail = Uint8List(32);
-      final tailLength = cipher.doFinal(tail, 0);
-      if (tailLength > 0) waf.writeFromSync(tail, 0, tailLength);
-
-      final outputHandle = waf;
-      outputHandle.closeSync();
-      waf = null;
       if (await File(outputPath).exists()) {
         throw FileSystemException(
           'El archivo destino ya existe',
@@ -265,8 +212,6 @@ class CryptoVault {
       published = true;
       return outputPath;
     } finally {
-      raf.closeSync();
-      waf?.closeSync();
       if (!published && temp != null && await temp.exists()) {
         await temp.delete();
       }
@@ -303,20 +248,6 @@ class CryptoVault {
     }
     throw FileSystemException(
         'No se pudo reservar un temporal PRBX', output.path);
-  }
-
-  static Uint8List _readExactSync(RandomAccessFile file, int length) {
-    final result = Uint8List(length);
-    var offset = 0;
-    while (offset < length) {
-      final chunk = file.readSync(length - offset);
-      if (chunk.isEmpty) {
-        throw FormatException('Envelope PRBX truncado durante la lectura');
-      }
-      result.setRange(offset, offset + chunk.length, chunk);
-      offset += chunk.length;
-    }
-    return result;
   }
 
   static bool _hasMagic(List<int> data) {
