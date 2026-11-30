@@ -260,7 +260,8 @@ class CreateMoldeSql {
         salt: salt,
         input: encrypted,
       );
-      files = ShakeXorMolde.decodificarManifiesto(clear);
+      final decoded = ShakeXorMolde.decodificarManifiesto(clear);
+      files = decoded;
       final manifestVersion =
           (jsonDecode(utf8.decode(clear)) as Map<String, dynamic>)['version'];
       if (manifestVersion != formatVersion) {
@@ -597,6 +598,7 @@ class CreateMoldeSql {
             modo: cifrado,
             salArchivo: salArchivoBytes,
             progreso: puerto.sendPort,
+            escribirSal: false,
           );
         } finally {
           await sub.cancel();
@@ -607,8 +609,8 @@ class CreateMoldeSql {
         bytesHechos += tam;
         progreso?.call(bytesHechos, totalBytes, nombreRel);
         final guardado = _largoGuardado(tam, trozoClaro);
-        final payloadOffset =
-            offset + (salArchivoBytes == null ? 0 : salArchivoBytes.length);
+        // Sin salt en claro: el offset apunta directo al ciphertext.
+        final payloadOffset = offset;
         final tagsF = porArchivo[nombreRel] ?? comunes;
         archivosManifiesto.add({
           'index': archivosManifiesto.length,
@@ -679,10 +681,10 @@ class CreateMoldeSql {
                 tamanoEsperado: bytes.length,
                 modo: cifrado,
                 salArchivo: salPrevia,
+                escribirSal: false,
               );
               final guardadoP = _largoGuardado(bytes.length, trozoClaro);
-              final payloadOffsetP =
-                  offset + (salPrevia == null ? 0 : salPrevia.length);
+              final payloadOffsetP = offset;
               archivosManifiesto.add({
                 'index': archivosManifiesto.length,
                 if (esV4) 'parentId': idOriginal,
@@ -726,6 +728,7 @@ class CreateMoldeSql {
         archivosManifiesto,
         formatVersion:
             esV4 ? ShakeXorMolde.version : ShakeXorMolde.legacyVersion,
+        saltInline: !esV4,
       );
       final manifiestoCifrado = ShakeXorMolde.xorManifest(
         key: claveManifiesto!,

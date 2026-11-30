@@ -91,6 +91,7 @@ class Duro {
     String modo = modoV3,
     Uint8List? salArchivo,
     SendPort? progreso,
+    bool escribirSal = true,
   }) async {
     final origenAbs = File(origen).absolute.path;
     final destinoAbs = File(destino).absolute.path;
@@ -106,6 +107,7 @@ class Duro {
           'sal': sal,
           'modo': modo,
           'salArchivo': salArchivo,
+          'escribirSal': escribirSal,
           'fileIndex': fileIndex,
           'trozo': trozoClaro,
           'origen': origen,
@@ -366,7 +368,7 @@ Future<Map<String, Object?>> _cifrarArchivoADisco(
     final archivoSalida =
         File(m['destino'] as String).openSync(mode: FileMode.append);
     salida = archivoSalida;
-    if (modo == Duro.modoV4) {
+    if (modo == Duro.modoV4 && (m['escribirSal'] as bool? ?? true)) {
       archivoSalida.writeFromSync(fileSalt!);
     }
     final stream = modo == Duro.modoV3

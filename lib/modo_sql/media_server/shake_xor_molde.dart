@@ -245,10 +245,14 @@ class ShakeXorMolde {
   static Uint8List codificarManifiesto(
     List<Map<String, Object?>> files, {
     int formatVersion = version,
+    bool saltInline = true,
   }) {
     final body = <String, Object?>{
       'version': formatVersion,
       'count': files.length,
+      // Dónde viaja el salt de cada archivo: en claro (viejo) o solo
+      // dentro de este manifiesto cifrado (nuevo).
+      'saltInline': saltInline,
       'files': files,
     };
     return Uint8List.fromList(utf8.encode(jsonEncode(body)));
@@ -264,6 +268,8 @@ class ShakeXorMolde {
       throw FormatException('Manifiesto MLDX inválido');
     }
     final formatVersion = value['version'] as int;
+    // Manifiestos viejos no traen el campo: el salt iba en claro.
+    final saltInline = value['saltInline'] != false;
     final files = (value['files'] as List).map((entry) {
       if (entry is! Map<String, dynamic>) {
         throw FormatException('Entrada de archivo MLDX inválida');
@@ -282,7 +288,7 @@ class ShakeXorMolde {
           index < 0 ||
           offset <
               longitudCabecera(formatVersion) +
-                  (formatVersion == version ? saltLength : 0) ||
+                  (formatVersion == version && saltInline ? saltLength : 0) ||
           length < 0 ||
           hash is! String ||
           !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
@@ -355,6 +361,11 @@ class ShakeXorMolde {
     int dataEnd, {
     int formatVersion = version,
   }) {
+    // v4 viejo: 64B de salt en claro antes de cada archivo. v4 nuevo:
+    // el salt va solo dentro del manifiesto cifrado.
+    final saltInline = files.isEmpty
+        ? true
+        : files.first['offset'] == longitudCabecera(formatVersion);
     var previousEnd = longitudCabecera(formatVersion);
     for (var i = 0; i < files.length; i++) {
       final entry = files[i];
@@ -363,7 +374,9 @@ class ShakeXorMolde {
       final length = entry['length'] as int;
       final end = offset + length;
       final validOffset = formatVersion == version
-          ? offset - saltLength == previousEnd
+          ? (saltInline
+              ? offset - saltLength == previousEnd
+              : offset == previousEnd)
           : offset >= previousEnd;
       if (index != i || !validOffset || end > dataEnd) {
         throw FormatException('Rango de archivo MLDX inválido');
