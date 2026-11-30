@@ -170,7 +170,8 @@ jobs:
           [ -f "$J" ] && rm -v "$J" || echo "java ya ausente"
           if [ -f "$F" ]; then
             sed -i 's/JavaVersion.VERSION_11/JavaVersion.VERSION_17/g' "$F"
-            grep -n "VERSION_17" "$F" | head -3
+            sed -i 's/compileSdkVersion 31/compileSdkVersion 36/g' "$F"
+            grep -n "VERSION_17\|compileSdkVersion" "$F" | head -5
           else
             echo "aviso: no se halló $F"
           fi
