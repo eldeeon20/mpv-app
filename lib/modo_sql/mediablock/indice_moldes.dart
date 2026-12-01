@@ -222,8 +222,8 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
     }
     // Pass del SQL: campo de pantalla, la guardada en el índice o,
     // si nunca se separó, la misma del molde.
-    var passSql = _clave;
-    if (passSql.isEmpty) passSql = _passSqlPorMolde[nombre] ?? '';
+    var passSql = _passSqlPorMolde[nombre] ?? '';
+    if (passSql.isEmpty) passSql = _clave;
     if (passSql.isEmpty) passSql = passMolde;
     _passPorMolde[nombre] = passMolde;
     CreateMoldeSql.recordarPassMolde(nombre, passMolde);

@@ -350,10 +350,9 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         _add('✗ abrir: falta la pass del SQL de "$nombre"');
         return;
       }
+      // NO copiar al campo global: cada molde tiene su propia pass SQL
+      // y pisarla haría que el siguiente molde abra con la pass ajena.
       _passSqlPorMolde[nombre] = claveSql;
-      if (_claveCtrl.text.isEmpty && mounted) {
-        _claveCtrl.text = claveSql;
-      }
       final info =
           await CreateMoldeSql.moldeInfo(claveSql: claveSql, molde: nombre);
       if (info == null) {
