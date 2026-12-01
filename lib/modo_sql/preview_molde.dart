@@ -153,9 +153,7 @@ Future<List<Uint8List>> _previaImagen(String ruta) async {
   try {
     final archivo = File(ruta);
     final tamano = await archivo.length();
-    // Decodificar una foto gigante duplica el original en RAM: se
-    // cierra la app. Sin previa para archivos >64MB (el grid va igual).
-    if (tamano == 0 || tamano > 64 * 1024 * 1024) return [];
+    if (tamano == 0) return [];
     final extension = ruta.split('.').last.toLowerCase();
     // flutter_avif decodes a byte array. Bound this fallback so a very
     // large AVIF cannot duplicate the source file in the Dart heap.
