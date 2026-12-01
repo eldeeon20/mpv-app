@@ -119,6 +119,11 @@ extension ArchivosMbExt on _MediaBlockScreenState {
       return;
     }
     late final List<int> datos;
+    if (f.tamano > 15 * 1024 * 1024) {
+      _add('✗ "${f.nombre}" pesa ${fmtBytes(f.tamano)}: '
+          'usá Descargar (no se abre entero en RAM)');
+      return;
+    }
     try {
       // Tu SQL dice el rango, la caché/server da crudo, vos descifrás.
       datos = await CreateMoldeSql.pedirRango(
