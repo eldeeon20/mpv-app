@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../services/settings.dart';
 import 'home_page.dart';
 import 'rust_init.dart';
+
+/// 0 = sistema, 1 = claro, 2 = oscuro. Ajustes lo cambia y guarda.
+final ValueNotifier<int> temaMode = ValueNotifier<int>(
+  Settings.instance.themeMode,
+);
 
 /// Tema visual para cada brightness. Solo define colores/formas: el modo
 /// lo elige el sistema (ThemeMode.system), sin estado ni persistencia nueva.
@@ -59,12 +65,18 @@ class PrApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return ValueListenableBuilder<int>(
+      valueListenable: temaMode,
+      builder: (context, modo, _) => MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'MPV Storage',
       theme: _tema(Brightness.light),
       darkTheme: _tema(Brightness.dark),
-      themeMode: ThemeMode.system,
+      themeMode: modo == 1
+          ? ThemeMode.light
+          : modo == 2
+              ? ThemeMode.dark
+              : ThemeMode.system,
       // Si Rust no inicializó, se ve el motivo real (antes solo iba a
       // debugPrint y todo fallaba después con "has not been initialized").
       builder: (context, child) => rustListo
@@ -91,6 +103,7 @@ class PrApp extends StatelessWidget {
               ],
             ),
       home: const HomePage(),
+      ),
     );
   }
 }

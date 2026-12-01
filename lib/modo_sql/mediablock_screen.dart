@@ -9,7 +9,9 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pr_app/services/app_db.dart';
 
+import '../app/app.dart';
 import '../app/paleta.dart';
+import '../services/settings.dart';
 import 'admin/panel_admin.dart';
 import '../app/rust_init.dart';
 import 'preview/dialogo_video.dart';
@@ -263,7 +265,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 6, vsync: this);
+    _tabs = TabController(length: 4, vsync: this);
     _tabs.addListener(_alCambiarTab);
     widget.navigationRequest?.addListener(_atenderNavegacion);
     // Filtro de tag en vivo con debounce: sin esto solo filtraba
@@ -285,9 +287,26 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
 
   void _atenderNavegacion() {
     final tab = widget.navigationRequest?.value ?? -1;
-    if (tab < 0 || tab >= _tabs.length) return;
+    if (tab < 0) return;
+    // Ajustes y Cuentas ya no van en la barra inferior: el drawer
+    // los abre como panel a pantalla casi completa.
+    if (tab == 4 || tab == 5) {
+      if (tab == 5) _refrescarCuentasNube();
+      showDialog<void>(
+        context: context,
+        builder: (_) => Dialog(
+          insetPadding: const EdgeInsets.all(12),
+          child: SizedBox(
+            width: double.maxFinite,
+            height: MediaQuery.sizeOf(context).height * 0.85,
+            child: tab == 4 ? _tabAdmin() : _tabCuentas(),
+          ),
+        ),
+      );
+      return;
+    }
+    if (tab >= _tabs.length) return;
     _tabs.animateTo(tab);
-    if (tab == 5) _refrescarCuentasNube();
   }
 
   /// Debounce de búsqueda de archivos/tags sobre las filas ya cargadas.
@@ -376,8 +395,6 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                 _tabLista(archivos),
                 _tabCrear(),
                 _tabMoldes(),
-                _tabAdmin(),
-                _tabCuentas(),
               ],
             ),
           ),
@@ -434,8 +451,6 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                       Tab(
                           icon: Icon(Icons.inventory_2_outlined),
                           text: 'Moldes'),
-                      Tab(icon: Icon(Icons.tune_rounded), text: 'Ajustes'),
-                      Tab(icon: Icon(Icons.cloud_rounded), text: 'Cuentas'),
                     ],
                   ),
                 ),
@@ -531,6 +546,34 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  const Text('Tema',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(
+                          value: 0,
+                          label: Text('Sistema'),
+                          icon: Icon(Icons.brightness_auto)),
+                      ButtonSegment(
+                          value: 1,
+                          label: Text('Claro'),
+                          icon: Icon(Icons.light_mode)),
+                      ButtonSegment(
+                          value: 2,
+                          label: Text('Oscuro'),
+                          icon: Icon(Icons.dark_mode)),
+                    ],
+                    selected: {Settings.instance.themeMode},
+                    onSelectionChanged: (s) async {
+                      final m = s.first;
+                      Settings.instance.themeMode = m;
+                      temaMode.value = m;
+                      await Settings.instance.save();
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                  const SizedBox(height: 12),
                   const Text('Cachés (sqlite cifradas, misma pass del índice)',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 4),
