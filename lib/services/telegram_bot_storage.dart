@@ -183,6 +183,7 @@ class TelegramBotStorage {
     required String token,
     required String chatId,
     required String ruta,
+    required String prefijo,
     int? messageThreadId,
     void Function(int subidos, int total)? progreso,
   }) async {
@@ -205,7 +206,7 @@ class TelegramBotStorage {
           'document',
           file.openRead(offset, offset + length),
           length,
-          filename: 'mediablock_${offset ~/ _partBytes}.mldpart',
+          filename: '${prefijo}_${offset ~/ _partBytes}.mldpart',
         ));
       final response = await _client.send(request).timeout(_timeout);
       final result = await _readResult(response);

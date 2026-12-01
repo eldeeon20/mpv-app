@@ -246,7 +246,6 @@ extension CuentasExt on _MediaBlockScreenState {
     if (!mounted) return null;
     final accounts =
         _cuentasNube.where((a) => a.proveedor == 'telegram_bot').toList();
-    final chatCtrl = TextEditingController();
     final topicCtrl = TextEditingController();
     final yaPorCuenta = <String, int>{};
     if (nombres.isNotEmpty) {
@@ -294,9 +293,7 @@ extension CuentasExt on _MediaBlockScreenState {
                                   ? ' · ya subido ${yaPorCuenta[a.id]}'
                                   : '')),
                       onTap: () {
-                        final chat = chatCtrl.text.trim().isEmpty
-                            ? a.destino.trim()
-                            : chatCtrl.text.trim();
+                        final chat = a.destino.trim();
                         final topic = int.tryParse(topicCtrl.text.trim());
                         Navigator.pop(ctx, (
                           cuenta: a,
@@ -305,14 +302,6 @@ extension CuentasExt on _MediaBlockScreenState {
                         ));
                       },
                     ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: chatCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'ID grupo (vacío = Guardados)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: topicCtrl,
@@ -333,7 +322,6 @@ extension CuentasExt on _MediaBlockScreenState {
         ],
       ),
     );
-    chatCtrl.dispose();
     topicCtrl.dispose();
     return sel;
   }

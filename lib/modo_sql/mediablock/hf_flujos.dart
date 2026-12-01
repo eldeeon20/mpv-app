@@ -344,6 +344,12 @@ extension HfFlujosExt on _MediaBlockScreenState {
     if (!await archivoMld.exists()) {
       throw StateError('no hay .mld local para subir: $rutaMld');
     }
+    // Igual que HF: el nombre remoto sale del hash del manifiesto,
+    // no del nombre legado del molde.
+    final hashRemoto = await ShakeXorMolde.hashManifiestoArchivo(rutaMld);
+    if (hashRemoto.isEmpty) {
+      throw StateError('no se pudo calcular el hash del molde');
+    }
     final rutaSql = '${ent['db_ruta'] ?? ''}';
     final archivoSql = File(rutaSql);
     if (!await archivoSql.exists()) {
@@ -362,7 +368,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
       cajaSql.cerrar();
     }
 
-    _add('· subiendo "$nombre.mld" en partes de 19 MB; '
+    _add('· subiendo "$hashRemoto.mld" en partes de 19 MB; '
         'el archivo ya está cifrado');
     var ultimoProgreso = -1;
     void progreso(int subidos, int total) {
@@ -380,6 +386,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
         token: token,
         chatId: chatId,
         ruta: rutaMld,
+        prefijo: hashRemoto,
         messageThreadId: thread,
         progreso: progreso,
       );
@@ -413,14 +420,14 @@ extension HfFlujosExt on _MediaBlockScreenState {
       token: token,
       chatId: chatId,
       ruta: rutaManifiesto.path,
-      nombre: '$nombre.hash.db',
+      nombre: '$hashRemoto.hash.db',
       messageThreadId: thread,
     );
     final subidaSql = await _telegramBot.subirArchivo(
       token: token,
       chatId: chatId,
       ruta: rutaSql,
-      nombre: '$nombre.sql.db',
+      nombre: '$hashRemoto.sql.db',
       messageThreadId: thread,
     );
     await Indice.guardarManifiestoTelegram(
