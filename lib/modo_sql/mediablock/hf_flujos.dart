@@ -404,6 +404,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
           token: token,
           chatId: chatId,
           ruta: rutaMld,
+          prefijo: hashRemoto,
           messageThreadId: thread,
           progreso: progreso,
         );
