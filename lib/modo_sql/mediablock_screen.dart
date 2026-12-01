@@ -703,9 +703,35 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   /// Principal: visor en cuadrícula con scroll LIBRE (un solo
   /// scroll sliver, sin caja anidada que trabe el dedo).
   /// Carpetas de moldes (para grid y lista cuando no hay abierto).
+  Widget _campoBusquedaMoldes() {
+    return TextField(
+      controller: _filtroMoldesCtrl,
+      style: const TextStyle(fontSize: 12),
+      decoration: const InputDecoration(
+        hintText: 'Buscar molde o carpeta…',
+        prefixIcon: Icon(Icons.search_rounded, size: 20),
+        prefixIconConstraints: BoxConstraints(minWidth: 38, minHeight: 40),
+        isDense: true,
+        border: OutlineInputBorder(),
+      ),
+      onChanged: (_) {
+        if (mounted) setState(() {});
+      },
+    );
+  }
+
   Widget _carpetasMoldes() {
+    final f = _filtroMoldesCtrl.text.trim().toLowerCase();
+    final vistos = f.isEmpty
+        ? _moldes
+        : [
+            for (final m in _moldes)
+              if (m.nombre.toLowerCase().contains(f) ||
+                  (_carpetaPorMolde[m.nombre] ?? '').toLowerCase().contains(f))
+                m
+          ];
     return ListaMoldes(
-      moldes: _moldes,
+      moldes: vistos,
       abierta: _infoAbierta?.nombre,
       cargando: _cargando,
       onRecargar: _refrescarMoldes,
@@ -749,6 +775,8 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
         children: [
           const Text('Moldes (tocá la carpeta para abrir)',
               style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          _campoBusquedaMoldes(),
           const SizedBox(height: 6),
           _carpetasMoldes(),
         ],
@@ -821,6 +849,8 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
         children: [
           const Text('Moldes (tocá la carpeta para abrir)',
               style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          _campoBusquedaMoldes(),
           const SizedBox(height: 6),
           _carpetasMoldes(),
         ],
