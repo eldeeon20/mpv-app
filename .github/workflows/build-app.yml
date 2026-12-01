@@ -6,6 +6,9 @@ name: build-app
 #
 # Antes de correr esto, ejecutá una vez el workflow "rust-lib".
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 env:
