@@ -42,6 +42,46 @@ void main() {
     expect(await ClavesApp().llaveGlobalMolde(), expected);
   });
 
+  test('refuses to create a v4 mold and leaves no file without master key',
+      () async {
+    final root = await Directory.systemTemp.createTemp('mldx_missing_key_');
+    final support = Directory('${root.path}/support');
+    final sources = Directory('${root.path}/sources');
+    await support.create();
+    await sources.create();
+    await File('${sources.path}/payload.txt').writeAsString('payload');
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getApplicationSupportDirectory') {
+        return support.path;
+      }
+      throw MissingPluginException(
+        'Unexpected path_provider call: ${call.method}',
+      );
+    });
+    addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      await root.delete(recursive: true);
+    });
+
+    await expectLater(
+      CreateMoldeSql.crear(
+        nombre: 'missing_master',
+        origenDir: sources.path,
+        clave: 'sql password',
+        passMolde: 'mold password',
+        cifrado: ShakeXorMolde.marker,
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(
+      await File('${support.path}/media_server/missing_master.mld').exists(),
+      isFalse,
+    );
+  });
+
   test('encrypts three text files and stores their encrypted metadata last',
       () async {
     final root = await Directory.systemTemp.createTemp('mldx_metadata_last_');

@@ -33,7 +33,7 @@ void main() {
       tamanoEsperado: sourceBytes.length,
     );
 
-    expect(processed, sourceBytes.length);
+    expect(processed.bytes, sourceBytes.length);
     final expectedChunks = (sourceBytes.length + chunkSize - 1) ~/ chunkSize;
     expect(
       await destination.length(),

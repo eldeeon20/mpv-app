@@ -491,26 +491,21 @@ class CreateMoldeSql {
     } finally {
       cajaInicial.cerrar();
     }
-    // Escritura directa: un solo archivo .mld, los hilos escriben en
-    // sus rangos. No hay .building, .finalizing ni archivos parciales.
-    await destino.parent.create(recursive: true);
-    final rafFinal = File(destino.path).openSync(mode: FileMode.write);
     final sal = Duro.nuevaSal();
     final salBytes = ShakeXorMolde.salDesdeHex(sal);
-    final iniciado = DateTime.now();
-    final reloj = Stopwatch()..start();
-    log?.call('⏱ inicio ${iniciado.toIso8601String()} · cifrado $cifrado');
     final esV4 = cifrado == Duro.modoV4;
-    // Carga la llave maestra una vez para derivar las claves de cada archivo.
+    // Load the ring before creating the destination, and reuse these exact
+    // bytes for metadata and every file in this mold.
     final anilloV4 =
         esV4 ? await ClavesApp().llaveGlobalMolde(bits: bitsAnillo) : null;
-    // La derivación v4 combina llave maestra, pass del molde y salt del molde.
+    // V4 metadata key: master ring + mold pass + mold salt.
     final claveManifiesto = cifrado == Duro.modoV3 || esV4
         ? await _derivarMaestraMolde(
             pass,
             sal,
             bitsAnillo: bitsAnillo,
             version4: esV4,
+            anillo: anilloV4,
           )
         : null;
     if (claveManifiesto != null) {
@@ -519,6 +514,13 @@ class CreateMoldeSql {
       }
       _memoClavesMaestrasV3['${_k(pass, nombre)}\x00$sal'] = claveManifiesto;
     }
+    // Escritura directa: un solo archivo .mld, los hilos escriben en
+    // sus rangos. No hay .building, .finalizing ni archivos parciales.
+    await destino.parent.create(recursive: true);
+    final rafFinal = File(destino.path).openSync(mode: FileMode.write);
+    final iniciado = DateTime.now();
+    final reloj = Stopwatch()..start();
+    log?.call('⏱ inicio ${iniciado.toIso8601String()} · cifrado $cifrado');
     var offset = ShakeXorMolde.longitudCabecera(
       esV4 ? ShakeXorMolde.version : ShakeXorMolde.legacyVersion,
     );
