@@ -335,8 +335,9 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       // La pass puede estar en el campo global, en la memorizada del
       // molde o en el índice (pass_sql). Después de reiniciar el campo
       // global está vacío: usar solo _clave daba "la clave no puede vacía".
-      var claveSql = _clave;
-      if (claveSql.isEmpty) claveSql = _passSqlPorMolde[nombre] ?? '';
+      // La pass SQL SIEMPRE es la del molde (guardada en el índice).
+      // El campo global solo sirve para escanear carpetas, nunca abre.
+      var claveSql = _passSqlPorMolde[nombre] ?? '';
       if (claveSql.isEmpty) {
         try {
           final ent = await Indice.entrada(
@@ -346,6 +347,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           claveSql = '${ent?['pass_sql'] ?? ''}';
         } catch (_) {}
       }
+      if (claveSql.isEmpty) claveSql = _clave;
       if (claveSql.isEmpty) {
         _add('✗ abrir: falta la pass del SQL de "$nombre"');
         return;
