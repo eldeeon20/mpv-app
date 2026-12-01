@@ -332,14 +332,36 @@ extension MoldesCrudExt on _MediaBlockScreenState {
 
   Future<void> _abrir(String nombre) async {
     try {
+      // La pass puede estar en el campo global, en la memorizada del
+      // molde o en el índice (pass_sql). Después de reiniciar el campo
+      // global está vacío: usar solo _clave daba "la clave no puede vacía".
+      var claveSql = _clave;
+      if (claveSql.isEmpty) claveSql = _passSqlPorMolde[nombre] ?? '';
+      if (claveSql.isEmpty) {
+        try {
+          final ent = await Indice.entrada(
+            pass: await _passIndice(),
+            nombre: nombre,
+          );
+          claveSql = '${ent?['pass_sql'] ?? ''}';
+        } catch (_) {}
+      }
+      if (claveSql.isEmpty) {
+        _add('✗ abrir: falta la pass del SQL de "$nombre"');
+        return;
+      }
+      _passSqlPorMolde[nombre] = claveSql;
+      if (_claveCtrl.text.isEmpty && mounted) {
+        _claveCtrl.text = claveSql;
+      }
       final info =
-          await CreateMoldeSql.moldeInfo(claveSql: _clave, molde: nombre);
+          await CreateMoldeSql.moldeInfo(claveSql: claveSql, molde: nombre);
       if (info == null) {
         _add('✗ abrir: "$nombre" no está en tu SQL');
         return;
       }
       final filas =
-          await CreateMoldeSql.filasDe(claveSql: _clave, molde: nombre);
+          await CreateMoldeSql.filasDe(claveSql: claveSql, molde: nombre);
       // USER abre su SQL (info+filas); el server solo abre el .mld.
       // Sin tu SQL el server no sabe qué trae el molde.
       // Sin .mld local no se rompe: los trozos vienen de HF por
