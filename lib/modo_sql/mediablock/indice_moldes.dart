@@ -360,10 +360,60 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
   }
 
   Future<void> _borrarMolde(String nombre) async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Borrar "$nombre"?',
+            style: const TextStyle(fontSize: 14)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Borra el .mld, la SQL del molde y su entrada del índice. '
+              'No se puede deshacer.',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              style: const TextStyle(fontSize: 12),
+              decoration: InputDecoration(
+                labelText: 'escribí "$nombre" para confirmar',
+                border: const OutlineInputBorder(),
+              ),
+              onSubmitted: (_) =>
+                  Navigator.pop(ctx, ctrl.text.trim() == nombre),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text.trim() == nombre),
+              child: const Text('Borrar')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (ok != true || !mounted) return;
     try {
+      // La pass del SQL es la del molde (índice), nunca el campo global.
+      var claveSql = _passSqlPorMolde[nombre] ?? '';
+      if (claveSql.isEmpty) {
+        try {
+          final ent =
+              await Indice.entrada(pass: await _passIndice(), nombre: nombre);
+          claveSql = '${ent?['pass_sql'] ?? ''}';
+        } catch (_) {}
+      }
+      if (claveSql.isEmpty) claveSql = _clave;
       await CreateMoldeSql.borrar(
         nombre: nombre,
-        claveSql: _clave.isEmpty ? 'x' : _clave,
+        claveSql: claveSql,
         passIndice: await _passIndice(),
       );
       // Sin caché vieja: los offsets del .mld borrado envenenan.
