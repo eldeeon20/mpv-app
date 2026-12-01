@@ -488,6 +488,36 @@ class ShakeXorMolde {
     }
   }
 
+  /// Hash del molde = SHA-256 del manifiesto CIFRADO (que ya trae
+  /// los hash y rangos de cada archivo). Evita releer todo el `.mld`.
+  /// '' = formato viejo (sin offset de manifiesto en la cabecera).
+  static Future<String> hashManifiestoArchivo(String path) async {
+    final file = File(path);
+    final raf = file.openSync(mode: FileMode.read);
+    try {
+      final prefix = raf.readSync(magic.length + 1);
+      if (prefix.length < magic.length + 1) return '';
+      final formatVersion = versionDesdePrefijo(prefix);
+      if (formatVersion != version) return '';
+      final headerLengthForFile = longitudCabecera(formatVersion);
+      raf.setPositionSync(0);
+      final headerBytes = raf.readSync(headerLengthForFile);
+      if (headerBytes.length != headerLengthForFile) return '';
+      final header = leerCabecera(headerBytes);
+      final start = header.manifestOffset!;
+      final length = header.manifestLength!;
+      if (start < headerLengthForFile || length <= 0) return '';
+      raf.setPositionSync(start);
+      final bytes = raf.readSync(length);
+      if (bytes.length != length) return '';
+      return hashlib.sha256.convert(bytes).hex();
+    } catch (_) {
+      return '';
+    } finally {
+      raf.closeSync();
+    }
+  }
+
   static Future<String> sha256Archivo(String path) async {
     // hashlib (rápido) en vez de pointycastle: un SHA-256 por archivo.
     final digest = await hashlib.sha256.file(File(path));

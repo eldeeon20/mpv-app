@@ -8,6 +8,7 @@ import 'package:pr_app/services/hf.dart';
 import 'indice/indice.dart';
 import 'db/caja_sql.dart';
 import 'media_server/media_server.dart';
+import 'media_server/shake_xor_molde.dart';
 import 'tool/create_molde_sql.dart';
 
 /// Puente HF de moldes: el índice guarda por molde su repo
@@ -128,7 +129,10 @@ class PuenteHf {
 
     final mldRuta = '${ent['mld_ruta'] ?? ''}';
     if (mldRuta.isNotEmpty && await File(mldRuta).exists()) {
-      hashMld = await HuggingFace.sha256Archivo(mldRuta);
+      hashMld = await ShakeXorMolde.hashManifiestoArchivo(mldRuta);
+      if (hashMld.isEmpty) {
+        hashMld = await HuggingFace.sha256Archivo(mldRuta);
+      }
       log?.call('· subiendo $nombre.mld como $hashMld.mld…');
       await _hf.uploadFile(
         repoId: repo,
@@ -431,7 +435,10 @@ class PuenteHf {
         final mldRuta = '${ent['mld_ruta'] ?? ''}';
         var hashMld = '';
         if (mldRuta.isNotEmpty && await File(mldRuta).exists()) {
-          hashMld = await HuggingFace.sha256Archivo(mldRuta);
+          hashMld = await ShakeXorMolde.hashManifiestoArchivo(mldRuta);
+          if (hashMld.isEmpty) {
+            hashMld = await HuggingFace.sha256Archivo(mldRuta);
+          }
         }
         final hashSql = '${ent['hash_sql'] ?? ''}';
         final hashMldIx = '${ent['hash_mld'] ?? ''}';

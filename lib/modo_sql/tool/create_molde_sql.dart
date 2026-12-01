@@ -810,12 +810,10 @@ class CreateMoldeSql {
       rafFinal.writeFromSync(cabecera);
       rafFinal.closeSync();
 
-      // Firma final: una sola pasada sobre el .mld ya terminado.
-      final digest = hashlib.sha256.createSink();
-      await for (final trozo in File(destino.path).openRead()) {
-        digest.add(trozo);
-      }
-      final hashMld = digest.digest().hex();
+      // El hash del molde es SOLO el del manifiesto cifrado: adentro
+      // vienen los hash de cada archivo y sus rangos (cadena), así que
+      // no hay que volver a leer el .mld entero al final.
+      final hashMld = hashlib.sha256.convert(manifiestoCifrado).hex();
       final caja = await abrirIndice(claveSql: clave, molde: nombre);
       var movido = false;
       try {
