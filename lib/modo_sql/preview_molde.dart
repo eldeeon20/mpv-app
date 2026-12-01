@@ -39,10 +39,28 @@ class PreviewMolde {
     'wmv',
     'mpg',
     'mpeg',
+    'dat',
+    'vob',
   };
 
   static bool esVideo(String formato) =>
       formatosVideo.contains(formato.toLowerCase());
+
+  /// Solo estos formatos generan previa. Los demás NO se abren: antes
+  /// el decoder nativo leía el archivo entero para descubrir que no
+  /// era imagen (lento en HDD, sobre todo sin previas reales).
+  static const formatosImagen = {
+    'png',
+    'jpg',
+    'jpeg',
+    'gif',
+    'webp',
+    'bmp',
+    'avif',
+  };
+
+  static bool esImagen(String formato) =>
+      formatosImagen.contains(formato.toLowerCase());
 
   /// Genera las previas de un archivo local. Imágenes en hilo
   /// aparte; videos con [captura] (surface oculta del que crea).
@@ -59,6 +77,7 @@ class PreviewMolde {
       if (captura == null) return [];
       return captura.frames(ruta);
     }
+    if (!esImagen(formato)) return [];
     return _previaImagen(ruta);
   }
 
