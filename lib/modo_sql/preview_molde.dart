@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_avif/flutter_avif.dart';
+import 'package:image/image.dart' as img;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -100,12 +101,13 @@ class PreviewMolde {
     }
   }
 
-  /// PNG → AVIF para guardar (solo previas). Si falla, PNG original.
-  static Future<Uint8List> aAvif(Uint8List png) async {
+  /// PNG → JPEG q85 para guardar (solo previas). Codifica ~9 veces
+  /// más rápido que AVIF y `mostrarable` lo pasa directo sin convertir.
+  static Uint8List aJpeg(Uint8List png) {
     try {
-      final a = await encodeAvif(png);
-      if (a.isEmpty) return png;
-      return a;
+      final decoded = img.decodeImage(png);
+      if (decoded == null) return png;
+      return Uint8List.fromList(img.encodeJpg(decoded, quality: 85));
     } catch (_) {
       return png;
     }
@@ -168,7 +170,7 @@ Future<List<Uint8List>> _previaImagen(String ruta) async {
           frame.image.dispose();
         }
         if (chica == null || chica.isEmpty) return [];
-        return [await PreviewMolde.aAvif(chica)];
+        return [PreviewMolde.aJpeg(chica)];
       } catch (_) {
         return [];
       }
@@ -184,7 +186,7 @@ Future<List<Uint8List>> _previaImagen(String ruta) async {
       final b = data?.buffer.asUint8List();
       if (b == null || b.isEmpty) return [];
       // Solo la previa va en AVIF; el original no se toca.
-      return [await PreviewMolde.aAvif(Uint8List.fromList(b))];
+      return [PreviewMolde.aJpeg(Uint8List.fromList(b))];
     } finally {
       frame.image.dispose();
     }
