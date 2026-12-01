@@ -11,6 +11,7 @@ import 'package:pr_app/modo_sql/media_server/claves_molde_v3.dart';
 import 'package:pr_app/modo_sql/media_server/shake_xor_molde.dart';
 import 'package:pr_app/modo_sql/tool/create_molde_sql.dart';
 import 'package:pr_app/modo_sql/preview_molde.dart';
+import 'package:pr_app/services/shake_argon.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -29,17 +30,22 @@ void main() {
         'Unexpected path_provider call: ${call.method}',
       );
     });
-    final expected = Uint8List.fromList(
-      List<int>.generate(64, (index) => index),
+    final generated = await ShakeArgon.deriveKey(
+      passphrase: 'CI master-key test passphrase',
+      palabraClave: 'CI master-key test keyword',
+      bits: 512,
     );
-    await File('${support.path}/global_mold.key').writeAsBytes(expected);
+    await File('${support.path}/global_mold.key').writeAsBytes(generated);
     addTearDown(() async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
       await root.delete(recursive: true);
     });
 
-    expect(await ClavesApp().llaveGlobalMolde(), expected);
+    final loaded = await ClavesApp().llaveGlobalMolde();
+    expect(generated, hasLength(64));
+    expect(loaded.length * 8, 512);
+    expect(loaded, generated);
   });
 
   test('refuses to create a v4 mold and leaves no file without master key',
