@@ -278,8 +278,12 @@ extension HfFlujosExt on _MediaBlockScreenState {
       return;
     }
     final seleccionados = _selSubir.toSet();
-    final cuenta = await _elegirCuentaNube('telegram_bot', nombres: nombres);
-    if (cuenta == null || !mounted) return;
+    final destino = await _elegirDestinoTelegram(nombres: nombres);
+    if (destino == null || !mounted) return;
+    if (destino.chatId.isEmpty) {
+      _add('✗ Telegram: sin chat (poné tu chat en Cuentas o un ID de grupo)');
+      return;
+    }
     if (_telegramBotOcupado) return;
     setState(() => _telegramBotOcupado = true);
     try {
@@ -291,9 +295,10 @@ extension HfFlujosExt on _MediaBlockScreenState {
           await _telegramBotSubirUnMolde(
             nombre: nombre,
             passIndice: passIndice,
-            accountId: cuenta.id,
-            token: cuenta.token,
-            chatId: cuenta.destino,
+            accountId: destino.cuenta.id,
+            token: destino.cuenta.token,
+            chatId: destino.chatId,
+            threadId: destino.threadId,
           );
           exitos++;
           subidos.add(nombre);
@@ -323,6 +328,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
     required String accountId,
     required String token,
     required String chatId,
+    int? threadId,
   }) async {
     final ent = await Indice.entrada(pass: passIndice, nombre: nombre);
     if (ent == null) throw StateError('"$nombre" no está en indice.db');
@@ -359,18 +365,45 @@ extension HfFlujosExt on _MediaBlockScreenState {
     _add('· subiendo "$nombre.mld" en partes de 19 MB; '
         'el archivo ya está cifrado');
     var ultimoProgreso = -1;
-    final manifest = await _telegramBot.subirMolde(
-      token: token,
-      chatId: chatId,
-      ruta: rutaMld,
-      progreso: (subidos, total) {
-        final porcentaje = (100 * subidos / total).floor();
-        if (porcentaje ~/ 10 != ultimoProgreso ~/ 10) {
-          ultimoProgreso = porcentaje;
-          _add('· Bot API "$nombre": $porcentaje%');
-        }
-      },
-    );
+    void progreso(int subidos, int total) {
+      final porcentaje = (100 * subidos / total).floor();
+      if (porcentaje ~/ 10 != ultimoProgreso ~/ 10) {
+        ultimoProgreso = porcentaje;
+        _add('· Bot API "$nombre": $porcentaje%');
+      }
+    }
+
+    var thread = threadId;
+    late final TelegramMldManifest manifest;
+    try {
+      manifest = await _telegramBot.subirMolde(
+        token: token,
+        chatId: chatId,
+        ruta: rutaMld,
+        messageThreadId: thread,
+        progreso: progreso,
+      );
+    } catch (e) {
+      if (thread == null) rethrow;
+      // El topic puede no existir: se crea y se reintenta una vez.
+      try {
+        thread = await _telegramBot.crearTopic(
+          token: token,
+          chatId: chatId,
+          nombre: 'MediaBlock $nombre',
+        );
+        _add('· topic $thread creado en "$nombre"');
+        manifest = await _telegramBot.subirMolde(
+          token: token,
+          chatId: chatId,
+          ruta: rutaMld,
+          messageThreadId: thread,
+          progreso: progreso,
+        );
+      } catch (e2) {
+        throw StateError('Telegram topic falló: $e2 (primer error: $e)');
+      }
+    }
     final rutaManifiesto = await TelegramMldManifestStore.crear(
       nombre: nombre,
       clave: claveMolde,
@@ -381,12 +414,14 @@ extension HfFlujosExt on _MediaBlockScreenState {
       chatId: chatId,
       ruta: rutaManifiesto.path,
       nombre: '$nombre.hash.db',
+      messageThreadId: thread,
     );
     final subidaSql = await _telegramBot.subirArchivo(
       token: token,
       chatId: chatId,
       ruta: rutaSql,
       nombre: '$nombre.sql.db',
+      messageThreadId: thread,
     );
     await Indice.guardarManifiestoTelegram(
       pass: passIndice,

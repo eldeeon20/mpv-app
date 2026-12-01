@@ -142,20 +142,48 @@ class TelegramBotStorage {
     return username;
   }
 
+  Map<String, String> _destino(String chatId, int? messageThreadId) {
+    final campos = <String, String>{'chat_id': chatId.trim()};
+    if (messageThreadId != null) {
+      campos['message_thread_id'] = '$messageThreadId';
+    }
+    return campos;
+  }
+
+  /// Crea un topic foro. Si el chat no es foro, Telegram lo rechaza y
+  /// el llamador lo notifica.
+  Future<int> crearTopic({
+    required String token,
+    required String chatId,
+    required String nombre,
+  }) async {
+    final result = await _call(token, 'createForumTopic', {
+      'chat_id': chatId.trim(),
+      'name': nombre,
+    });
+    final id = result['message_thread_id'];
+    if (id is! int) {
+      throw const FormatException('Telegram no devolvió el topic creado');
+    }
+    return id;
+  }
+
   Future<void> validarDestino({
     required String token,
     required String chatId,
+    int? messageThreadId,
   }) async {
     if (chatId.trim().isEmpty) {
       throw ArgumentError.value(chatId, 'chatId', 'no puede estar vacío');
     }
-    await _call(token, 'getChat', {'chat_id': chatId.trim()});
+    await _call(token, 'getChat', _destino(chatId, messageThreadId));
   }
 
   Future<TelegramMldManifest> subirMolde({
     required String token,
     required String chatId,
     required String ruta,
+    int? messageThreadId,
     void Function(int subidos, int total)? progreso,
   }) async {
     if (chatId.trim().isEmpty) {
@@ -172,7 +200,7 @@ class TelegramBotStorage {
         'POST',
         _apiUri(token, 'sendDocument'),
       )
-        ..fields['chat_id'] = chatId.trim()
+        ..fields.addAll(_destino(chatId, messageThreadId))
         ..files.add(http.MultipartFile(
           'document',
           file.openRead(offset, offset + length),
@@ -209,6 +237,7 @@ class TelegramBotStorage {
     required String chatId,
     required String ruta,
     required String nombre,
+    int? messageThreadId,
   }) async {
     final file = File(ruta);
     final size = await file.length();
@@ -220,7 +249,7 @@ class TelegramBotStorage {
       'POST',
       _apiUri(token, 'sendDocument'),
     )
-      ..fields['chat_id'] = chatId.trim()
+      ..fields.addAll(_destino(chatId, messageThreadId))
       ..files.add(http.MultipartFile(
         'document',
         file.openRead(),

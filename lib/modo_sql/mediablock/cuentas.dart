@@ -238,6 +238,106 @@ extension CuentasExt on _MediaBlockScreenState {
     return selected;
   }
 
+  /// Elegir bot + destino: grupo (vacío = Guardados de esa cuenta) y
+  /// topic (vacío = general del grupo).
+  Future<({CuentaNube cuenta, String chatId, int? threadId})?>
+      _elegirDestinoTelegram({required List<String> nombres}) async {
+    await _refrescarCuentasNube();
+    if (!mounted) return null;
+    final accounts =
+        _cuentasNube.where((a) => a.proveedor == 'telegram_bot').toList();
+    final chatCtrl = TextEditingController();
+    final topicCtrl = TextEditingController();
+    final yaPorCuenta = <String, int>{};
+    if (nombres.isNotEmpty) {
+      final pi = await _passIndice();
+      for (final n in nombres) {
+        try {
+          final dests = await Indice.destinosMolde(
+              pass: pi, nombre: n, provider: 'telegram_bot');
+          for (final d in dests) {
+            final id = '${d['account_id'] ?? ''}';
+            if (id.isNotEmpty) {
+              yaPorCuenta[id] = (yaPorCuenta[id] ?? 0) + 1;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    final sel = await showDialog<
+        ({CuentaNube cuenta, String chatId, int? threadId})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Subir por Telegram Bot',
+            style: TextStyle(fontSize: 14)),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (accounts.isEmpty)
+                  const Text('Todavía no hay cuentas Telegram Bot.')
+                else
+                  for (final a in accounts)
+                    ListTile(
+                      dense: true,
+                      leading: Icon(yaPorCuenta.containsKey(a.id)
+                          ? Icons.check_circle_rounded
+                          : Icons.send_rounded),
+                      title: Text(a.nombre),
+                      subtitle: Text(a.destino.isEmpty
+                          ? 'Guardados'
+                          : a.destino +
+                              (yaPorCuenta.containsKey(a.id)
+                                  ? ' · ya subido ${yaPorCuenta[a.id]}'
+                                  : '')),
+                      onTap: () {
+                        final chat = chatCtrl.text.trim().isEmpty
+                            ? a.destino.trim()
+                            : chatCtrl.text.trim();
+                        final topic = int.tryParse(topicCtrl.text.trim());
+                        Navigator.pop(ctx, (
+                          cuenta: a,
+                          chatId: chat,
+                          threadId: topic,
+                        ));
+                      },
+                    ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: chatCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'ID grupo (vacío = Guardados)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: topicCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'ID topic (vacío = general del grupo)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar')),
+        ],
+      ),
+    );
+    chatCtrl.dispose();
+    topicCtrl.dispose();
+    return sel;
+  }
+
   Widget _tabCuentas() {
     final bots =
         _cuentasNube.where((account) => account.proveedor == 'telegram_bot');
