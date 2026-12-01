@@ -361,11 +361,10 @@ class ShakeXorMolde {
     int dataEnd, {
     int formatVersion = version,
   }) {
-    // v4 viejo: 64B de salt en claro antes de cada archivo. v4 nuevo:
-    // el salt va solo dentro del manifiesto cifrado.
+    // primer offset == header => NO hay salt en claro (formato nuevo).
     final saltInline = files.isEmpty
-        ? true
-        : files.first['offset'] == longitudCabecera(formatVersion);
+        ? false
+        : files.first['offset'] != longitudCabecera(formatVersion);
     var previousEnd = longitudCabecera(formatVersion);
     for (var i = 0; i < files.length; i++) {
       final entry = files[i];
