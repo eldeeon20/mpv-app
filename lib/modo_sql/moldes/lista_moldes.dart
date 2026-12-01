@@ -251,12 +251,19 @@ class _ListaMoldesState extends State<ListaMoldes> {
         leading: widget.seleccion == null
             ? const Icon(Icons.folder_rounded,
                 size: 28, color: Colors.amber)
-            : Icon(
-                sel
-                    ? Icons.check_box_rounded
-                    : Icons.check_box_outline_blank_rounded,
-                size: 28,
-                color: sel ? Colors.lightBlueAccent : Colors.grey),
+            : IconButton(
+                tooltip: sel ? 'Quitar de la selección' : 'Seleccionar molde',
+                onPressed: widget.onToggleSel == null
+                    ? null
+                    : () => widget.onToggleSel!(m.nombre),
+                icon: Icon(
+                  sel
+                      ? Icons.check_box_rounded
+                      : Icons.check_box_outline_blank_rounded,
+                  size: 28,
+                  color: sel ? Colors.lightBlueAccent : Colors.grey,
+                ),
+              ),
         selected: widget.abierta == m.nombre || sel,
         title: Row(children: [
           Expanded(
@@ -307,7 +314,7 @@ class _ListaMoldesState extends State<ListaMoldes> {
             IconButton(
               icon: const Icon(Icons.cloud_rounded,
                   size: 18, color: Colors.lightBlueAccent),
-              tooltip: 'Ver respaldos HF y Telegram',
+              tooltip: 'Subir o configurar cuentas de nube',
               onPressed: () => widget.onNube!(m.nombre),
             ),
           if (widget.onMover != null)

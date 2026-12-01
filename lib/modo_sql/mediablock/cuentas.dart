@@ -222,9 +222,9 @@ extension CuentasExt on _MediaBlockScreenState {
         ),
         actions: [
           TextButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
-              _tabs.animateTo(5);
+              await _abrirCuentasNube();
             },
             child: const Text('Agregar cuenta'),
           ),
@@ -236,6 +236,16 @@ extension CuentasExt on _MediaBlockScreenState {
       ),
     );
     return selected;
+  }
+
+  Future<void> _abrirCuentasNube() async {
+    final request = widget.navigationRequest;
+    if (request == null) {
+      await _crearCuentaNube();
+      return;
+    }
+    request.value = -1;
+    request.value = 5;
   }
 
   /// Elegir bot + destino: grupo (vacío = Guardados de esa cuenta) y
@@ -316,6 +326,13 @@ extension CuentasExt on _MediaBlockScreenState {
           ),
         ),
         actions: [
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _abrirCuentasNube();
+            },
+            child: const Text('Agregar cuenta'),
+          ),
           TextButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Cancelar')),

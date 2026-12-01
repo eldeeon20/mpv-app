@@ -36,10 +36,10 @@ extension HfFlujosExt on _MediaBlockScreenState {
       final chatId = '${manifiesto?['chat_id'] ?? ''}';
 
       if (!mounted) return;
-      final editarHf = await showDialog<bool>(
+      final accion = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('Respaldos de "$nombre"'),
+          title: Text('Nube de "$nombre"'),
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(
@@ -72,25 +72,120 @@ extension HfFlujosExt on _MediaBlockScreenState {
                       '${chatId.isEmpty ? '' : ' · chat $chatId'}\n'
                       'Archivos: ${hashMld.isEmpty ? '(hash no disponible)' : '$hashMld.mld (partes), $hashMld.hash.db, $hashMld.sql.db'}',
                     ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () => Navigator.pop(ctx, 'cuenta'),
+                        icon: const Icon(Icons.manage_accounts_outlined),
+                        label: const Text('Agregar cuenta'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () => Navigator.pop(ctx, 'hf'),
+                        icon: const Icon(Icons.cloud_upload_outlined),
+                        label: const Text('Subir a HF'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () => Navigator.pop(ctx, 'telegram'),
+                        icon: const Icon(Icons.send_outlined),
+                        label: const Text('Subir a Telegram'),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
+              onPressed: () => Navigator.pop(ctx),
               child: const Text('Cerrar'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Configurar HF'),
             ),
           ],
         ),
       );
-      if (editarHf == true && mounted) await _hfDeMolde(nombre);
+      if (!mounted) return;
+      switch (accion) {
+        case 'cuenta':
+          await _crearCuentaNube();
+          if (mounted) await _nubeDeMolde(nombre);
+          break;
+        case 'hf':
+          await _subirMoldeHfDesdeNube(nombre);
+          break;
+        case 'telegram':
+          await _subirMoldeTelegramDesdeNube(nombre);
+          break;
+      }
     } catch (e) {
       _add('✗ consultar respaldos de "$nombre": $e');
+    }
+  }
+
+  Future<void> _subirMoldeHfDesdeNube(String nombre) async {
+    if (_hfOcupado) return;
+    final cuenta =
+        await _elegirCuentaNube('huggingface', nombres: [nombre]);
+    if (cuenta == null || !mounted) return;
+    setState(() => _hfOcupado = true);
+    try {
+      final passIndice = await _passIndice();
+      final ent = await Indice.entrada(pass: passIndice, nombre: nombre);
+      if (ent == null) throw StateError('"$nombre" no está en el índice');
+      var claveSql = _passSqlPorMolde[nombre] ?? '${ent['pass_sql'] ?? ''}';
+      if (claveSql.isEmpty && _infoAbierta?.nombre == nombre) {
+        claveSql = _clave;
+      }
+      if (claveSql.isEmpty) {
+        throw StateError('falta la clave SQL de "$nombre" guardada en el índice');
+      }
+      await Indice.guardarHf(
+        pass: passIndice,
+        nombre: nombre,
+        hfRepo: cuenta.destino,
+        hfToken: cuenta.token,
+      );
+      await _puenteHf.subirMolde(
+        passIndice: passIndice,
+        claveSql: claveSql,
+        nombre: nombre,
+        conIndice: false,
+        log: _add,
+      );
+      _add('✓ "$nombre" subido a ${cuenta.nombre} (${cuenta.destino})');
+      await _refrescarMoldes();
+    } catch (e) {
+      _add('✗ subir "$nombre" a HF: $e');
+    } finally {
+      if (mounted) setState(() => _hfOcupado = false);
+    }
+  }
+
+  Future<void> _subirMoldeTelegramDesdeNube(String nombre) async {
+    if (_telegramBotOcupado) return;
+    final destino = await _elegirDestinoTelegram(nombres: [nombre]);
+    if (destino == null || !mounted) return;
+    if (destino.chatId.isEmpty) {
+      _add('✗ Telegram: la cuenta elegida no tiene un chat de destino');
+      return;
+    }
+    setState(() => _telegramBotOcupado = true);
+    try {
+      await _telegramBotSubirUnMolde(
+        nombre: nombre,
+        passIndice: await _passIndice(),
+        accountId: destino.cuenta.id,
+        token: destino.cuenta.token,
+        chatId: destino.chatId,
+        threadId: destino.threadId,
+      );
+      await _refrescarMoldes();
+    } catch (e) {
+      _add('✗ subir "$nombre" a Telegram: $e');
+    } finally {
+      if (mounted) setState(() => _telegramBotOcupado = false);
     }
   }
 
