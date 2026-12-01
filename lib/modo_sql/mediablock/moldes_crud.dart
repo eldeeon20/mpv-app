@@ -295,6 +295,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         // Sanea al leer: cura entradas viejas con `/` inicial.
         _carpetaPorMolde[nombre] =
             Indice.sanearCarpeta('${m['carpeta'] ?? ''}');
+        _aliasPorMolde[nombre] = '${m['alias'] ?? ''}';
       }
       // Sin escaneo a la compartida legada (media_server.db): solo
       // demoraba con clave ajena. Solo índice.

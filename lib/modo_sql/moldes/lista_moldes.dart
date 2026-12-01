@@ -25,6 +25,9 @@ class ListaMoldes extends StatefulWidget {
   /// Carpeta del índice por molde ('' = raíz). Sin esto, todo a raíz.
   final Map<String, String> carpetas;
 
+  /// Nombre visible (alias) por molde; el archivo .mld no se renombra.
+  final Map<String, String> aliasPorMolde;
+
   /// Mover a otra carpeta (null = sin botón: grid/lista).
   final void Function(String nombre)? onMover;
 
@@ -54,6 +57,7 @@ class ListaMoldes extends StatefulWidget {
     this.hfInfo = const {},
     this.telegramBotMoldes = const {},
     this.carpetas = const {},
+    this.aliasPorMolde = const {},
     this.onMover,
     this.onHf,
     this.seleccion,
@@ -242,7 +246,12 @@ class _ListaMoldesState extends State<ListaMoldes> {
         title: Row(children: [
           Expanded(
             child:
-                Text(m.nombre, style: const TextStyle(fontSize: 13)),
+                Text(
+          widget.aliasPorMolde[m.nombre]?.isEmpty == false
+              ? widget.aliasPorMolde[m.nombre]!
+              : m.nombre,
+          style: const TextStyle(fontSize: 13),
+        ),
           ),
           if (widget.hfInfo.containsKey(m.nombre))
             const Icon(Icons.cloud_done_rounded,

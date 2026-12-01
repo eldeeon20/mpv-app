@@ -89,7 +89,7 @@ class Indice {
         'mld TEXT, '
         'n INTEGER, total INTEGER, fecha INTEGER, sal TEXT, '
         'hf_repo TEXT, hf_token TEXT, version INTEGER, '
-        'hash_mld TEXT, hash_sql TEXT, carpeta TEXT);');
+        'hash_mld TEXT, hash_sql TEXT, carpeta TEXT, alias TEXT);');
     // Índices viejos: agregar la pass del SQL sin perder lo que ya hay.
     final indiceCols = {
       for (final row in db.select('PRAGMA table_info(indice);'))
@@ -97,6 +97,9 @@ class Indice {
     };
     if (!indiceCols.containsKey('pass_sql')) {
       db.execute('ALTER TABLE indice ADD COLUMN pass_sql TEXT;');
+    }
+    if (!indiceCols.containsKey('alias')) {
+      db.execute('ALTER TABLE indice ADD COLUMN alias TEXT;');
     }
     // Repo+token PROPIOS del índice (aparte de los moldes). Una sola fila.
     db.execute('CREATE TABLE IF NOT EXISTS indice_hf(repo TEXT, token TEXT);');
@@ -334,8 +337,8 @@ class Indice {
         caja.db.execute(
           'INSERT OR REPLACE INTO indice(nombre, sql, pass, mld, n, '
           'total, fecha, sal, hf_repo, hf_token, version, hash_mld, '
-          'hash_sql, carpeta) '
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
+          'hash_sql, carpeta, alias) '
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
           [
             m['nombre'],
             m['sql'],
@@ -348,6 +351,7 @@ class Indice {
             m['hf_repo'],
             m['hf_token'],
             m['version'],
+            '',
             '',
             '',
             '',
@@ -471,6 +475,7 @@ class Indice {
           'hash_mld': '${r['hash_mld'] ?? ''}',
           'hash_sql': '${r['hash_sql'] ?? ''}',
           'carpeta': '${r['carpeta'] ?? ''}',
+          'alias': '${r['alias'] ?? ''}',
         });
       }
       return out;
@@ -524,6 +529,7 @@ class Indice {
     String? hashMld,
     String? hashSql,
     String? carpeta,
+    String? alias,
   }) async {
     final caja = await _caja(pass);
     try {
@@ -534,10 +540,11 @@ class Indice {
       String? hm = hashMld;
       String? hs = hashSql;
       String? cp = carpeta;
+      String? al = alias;
       try {
         final prev = caja.db.select(
             'SELECT hf_repo, hf_token, version, hash_mld, hash_sql, '
-            'carpeta FROM indice WHERE nombre = ?;',
+            'carpeta, alias FROM indice WHERE nombre = ?;',
             [nombre]);
         if (prev.isNotEmpty) {
           final p = prev.first;
@@ -549,13 +556,14 @@ class Indice {
           hm ??= '${p['hash_mld'] ?? ''}';
           hs ??= '${p['hash_sql'] ?? ''}';
           cp ??= '${p['carpeta'] ?? ''}';
+          al ??= '${p['alias'] ?? ''}';
         }
       } catch (_) {}
       caja.db.execute(
         'INSERT OR REPLACE INTO indice'
         '(nombre, sql, pass, pass_sql, mld, n, total, fecha, sal, '
-        'hf_repo, hf_token, version, hash_mld, hash_sql, carpeta) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
+        'hf_repo, hf_token, version, hash_mld, hash_sql, carpeta, alias) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
         [
           nombre,
           dbRuta,
@@ -572,6 +580,7 @@ class Indice {
           hm ?? '',
           hs ?? '',
           cp ?? '',
+          al ?? '',
         ],
       );
     } finally {
@@ -1251,6 +1260,7 @@ class Indice {
     required String mldRuta,
     String? passMolde,
     String? passSql,
+    String? alias,
   }) async {
     final ent = await entrada(pass: pass, nombre: nombre);
     if (ent == null) {
@@ -1269,6 +1279,7 @@ class Indice {
       hfRepo: '${ent['hf_repo'] ?? ''}',
       hfToken: '${ent['hf_token'] ?? ''}',
       version: (ent['version'] as int?) ?? 0,
+      alias: alias ?? '${ent['alias'] ?? ''}',
     );
   }
 

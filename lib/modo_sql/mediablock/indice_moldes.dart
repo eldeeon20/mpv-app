@@ -56,6 +56,8 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
         text: _passPorMolde[nombre] ?? '${ent?['pass'] ?? ''}');
     final passSqlCtrl = TextEditingController(
         text: _passSqlPorMolde[nombre] ?? '${ent?['pass_sql'] ?? ''}');
+    final aliasCtrl =
+        TextEditingController(text: '${ent?['alias'] ?? ''}');
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -64,6 +66,16 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              TextField(
+                controller: aliasCtrl,
+                style: const TextStyle(fontSize: 11),
+                decoration: const InputDecoration(
+                  labelText: 'nombre visible (alias, sin tocar el .mld)',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
               TextField(
                 controller: dbCtrl,
                 style: const TextStyle(fontSize: 11),
@@ -122,11 +134,13 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
     final mldRuta = mldCtrl.text.trim();
     final passMolde = passMoldeCtrl.text;
     final passSql = passSqlCtrl.text;
+    final alias = aliasCtrl.text.trim();
     try {
       dbCtrl.dispose();
       mldCtrl.dispose();
       passMoldeCtrl.dispose();
       passSqlCtrl.dispose();
+      aliasCtrl.dispose();
     } catch (_) {}
     if (ok != true) return;
     try {
@@ -137,6 +151,7 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
         mldRuta: mldRuta,
         passMolde: passMolde,
         passSql: passSql,
+        alias: alias,
       );
       if (passMolde.isNotEmpty) _passPorMolde[nombre] = passMolde;
       if (passSql.isNotEmpty) _passSqlPorMolde[nombre] = passSql;

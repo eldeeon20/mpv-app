@@ -7,7 +7,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
   Future<void> _subirSeleccionados() async {
     if (_hfOcupado || _selSubir.isEmpty) return;
     final nombres = _selSubir.toList()..sort();
-    final cuenta = await _elegirCuentaNube('huggingface');
+    final cuenta = await _elegirCuentaNube('huggingface', nombres: nombres);
     if (cuenta == null || !mounted) return;
     setState(() => _hfOcupado = true);
     try {
@@ -278,7 +278,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
       return;
     }
     final seleccionados = _selSubir.toSet();
-    final cuenta = await _elegirCuentaNube('telegram_bot');
+    final cuenta = await _elegirCuentaNube('telegram_bot', nombres: nombres);
     if (cuenta == null || !mounted) return;
     if (_telegramBotOcupado) return;
     setState(() => _telegramBotOcupado = true);

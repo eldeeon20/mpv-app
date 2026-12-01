@@ -160,11 +160,33 @@ extension CuentasExt on _MediaBlockScreenState {
     }
   }
 
-  Future<CuentaNube?> _elegirCuentaNube(String provider) async {
+  Future<CuentaNube?> _elegirCuentaNube(
+    String provider, {
+    List<String> nombres = const [],
+  }) async {
     await _refrescarCuentasNube();
     if (!mounted) return null;
     final accounts =
         _cuentasNube.where((account) => account.proveedor == provider).toList();
+    // Cuántos de los moldes seleccionados ya están en cada cuenta.
+    final yaPorCuenta = <String, int>{};
+    if (nombres.isNotEmpty) {
+      final pi = await _passIndice();
+      for (final n in nombres) {
+        try {
+          final dests = await Indice.destinosMolde(
+            pass: pi,
+            nombre: n,
+            provider: provider,
+          );
+          for (final d in dests) {
+            final id = '${d['account_id'] ?? ''}';
+            if (id.isEmpty) continue;
+            yaPorCuenta[id] = (yaPorCuenta[id] ?? 0) + 1;
+          }
+        } catch (_) {}
+      }
+    }
     final selected = await showDialog<CuentaNube>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -180,11 +202,19 @@ extension CuentasExt on _MediaBlockScreenState {
                   children: [
                     for (final account in accounts)
                       ListTile(
-                        leading: Icon(provider == 'telegram_bot'
-                            ? Icons.send_rounded
-                            : Icons.cloud_rounded),
+                        leading: Icon(
+                            yaPorCuenta.containsKey(account.id)
+                                ? Icons.check_circle_rounded
+                                : provider == 'telegram_bot'
+                                    ? Icons.send_rounded
+                                    : Icons.cloud_rounded),
                         title: Text(account.nombre),
-                        subtitle: Text(account.destino),
+                        subtitle: Text(
+                          account.destino +
+                              (yaPorCuenta.containsKey(account.id)
+                                  ? ' · ya subido ${yaPorCuenta[account.id]}'
+                                  : ''),
+                        ),
                         onTap: () => Navigator.pop(ctx, account),
                       ),
                   ],

@@ -355,6 +355,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   final Set<String> _telegramBotMoldes = {};
   final Map<String, Map<String, Object?>> _entradas = {};
   final Map<String, String> _carpetaPorMolde = {};
+  final Map<String, String> _aliasPorMolde = {};
 
   /// Selección múltiple para subir a HF (tap largo en un molde).
   final Set<String> _selSubir = {};
@@ -743,6 +744,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
       conBorrar: false,
       // Pero SÍ muestran el árbol del índice (mover solo en Moldes).
       carpetas: _carpetaPorMolde,
+      aliasPorMolde: _aliasPorMolde,
     );
   }
 
@@ -1047,6 +1049,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
           hfInfo: _hfInfo,
           telegramBotMoldes: _telegramBotMoldes,
           carpetas: _carpetaPorMolde,
+          aliasPorMolde: _aliasPorMolde,
           onMover: _moverMoldeCarpeta,
           onHf: _hfDeMolde,
           seleccion: _selSubir,
