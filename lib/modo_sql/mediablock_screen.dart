@@ -631,6 +631,20 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                       _chequearGlobal();
                     },
                   ),
+                  const Text('Indexar carpeta',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  campoTexto(_indiceCtrl, 'clave del ÍNDICE (propia)',
+                      oculto: true),
+                  const SizedBox(height: 6),
+                  campoTexto(_claveCtrl, 'pass para indexar SQL', oculto: true),
+                  const SizedBox(height: 6),
+                  FilledButton.tonalIcon(
+                    onPressed: _indexarCarpeta,
+                    icon: const Icon(Icons.folder_open_rounded, size: 18),
+                    label: const Text('Indexar carpeta…'),
+                  ),
+                  const SizedBox(height: 12),
                   const Text(
                       'SQL a escanear (misma pass de moldes, sin pass por ruta)',
                       style: TextStyle(fontWeight: FontWeight.bold)),
@@ -926,15 +940,6 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        campoTexto(_indiceCtrl, 'clave del ÍNDICE (propia)', oculto: true),
-        const SizedBox(height: 6),
-        campoTexto(_claveCtrl, 'contraseña del SQL', oculto: true),
-        FilledButton.tonalIcon(
-          onPressed: _indexarCarpeta,
-          icon: const Icon(Icons.folder_open_rounded, size: 18),
-          label: const Text('Indexar carpeta…'),
-        ),
-        const SizedBox(height: 6),
         const Text(
           'index.db global (respaldo opcional; restauración manual)',
           style: TextStyle(fontWeight: FontWeight.bold),
