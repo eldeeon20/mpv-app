@@ -77,9 +77,11 @@ class CreateMoldeSql {
   }
 
   static Future<Uint8List> _derivarMaestraMolde(String pass, String salHex,
-      {int? bitsAnillo, bool version4 = false}) async {
-    final appKey = await ClavesApp().llaveGlobalMolde(bits: bitsAnillo);
+      {int? bitsAnillo, bool version4 = false, Uint8List? anillo}) async {
+    final appKey =
+        anillo ?? await ClavesApp().llaveGlobalMolde(bits: bitsAnillo);
     if (version4) {
+      // Aquí se usan appKey + pass + salt del molde para la clave de metadatos.
       return ClavesMoldeV3.derivarClaveMetadatosV4(
         claveMolde: pass,
         anillo: appKey,
@@ -99,6 +101,7 @@ class CreateMoldeSql {
     Uint8List? anillo,
     int? bitsAnillo,
   }) async {
+    // Aquí se usan anillo + pass del molde + salt propio para la clave del archivo.
     return ClavesMoldeV3.derivarClaveArchivoV4(
       anillo: anillo ?? await ClavesApp().llaveGlobalMolde(bits: bitsAnillo),
       claveMolde: pass,
@@ -176,15 +179,19 @@ class CreateMoldeSql {
     required String passMolde,
     required MoldeInfo info,
   }) async {
-    final memoKey = '${_k(passMolde, info.nombre)}\x00${info.sal}';
+    final isV4 = info.cifrado == ShakeXorMolde.marker;
+    final anillo = await ClavesApp().llaveGlobalMolde();
+    final huellaAnillo = hashlib.sha256.convert(anillo).hex();
+    final memoKey =
+        '${_k(passMolde, info.nombre)}\x00${info.sal}\x00$huellaAnillo';
     final cached = _memoManifiestos[memoKey];
     if (cached != null) return cached;
 
-    final isV4 = info.cifrado == ShakeXorMolde.marker;
     final master = await _derivarMaestraMolde(
       passMolde,
       info.sal,
       version4: isV4,
+      anillo: anillo,
     );
     late final List<Map<String, Object?>> files;
     if (!info.ruta.startsWith('hf://') && await File(info.ruta).exists()) {
@@ -494,8 +501,10 @@ class CreateMoldeSql {
     final reloj = Stopwatch()..start();
     log?.call('⏱ inicio ${iniciado.toIso8601String()} · cifrado $cifrado');
     final esV4 = cifrado == Duro.modoV4;
+    // Carga la llave maestra una vez para derivar las claves de cada archivo.
     final anilloV4 =
         esV4 ? await ClavesApp().llaveGlobalMolde(bits: bitsAnillo) : null;
+    // La derivación v4 combina llave maestra, pass del molde y salt del molde.
     final claveManifiesto = cifrado == Duro.modoV3 || esV4
         ? await _derivarMaestraMolde(
             pass,

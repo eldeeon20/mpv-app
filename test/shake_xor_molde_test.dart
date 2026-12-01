@@ -15,6 +15,33 @@ import 'package:pr_app/modo_sql/preview_molde.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('loads the master key from global_mold.key in app support', () async {
+    final root = await Directory.systemTemp.createTemp('claves_app_disk_');
+    final support = Directory('${root.path}/support');
+    await support.create();
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getApplicationSupportDirectory') {
+        return support.path;
+      }
+      throw MissingPluginException(
+        'Unexpected path_provider call: ${call.method}',
+      );
+    });
+    final expected = Uint8List.fromList(
+      List<int>.generate(64, (index) => index),
+    );
+    await File('${support.path}/global_mold.key').writeAsBytes(expected);
+    addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      await root.delete(recursive: true);
+    });
+
+    expect(await ClavesApp().llaveGlobalMolde(), expected);
+  });
+
   test('encrypts three text files and stores their encrypted metadata last',
       () async {
     final root = await Directory.systemTemp.createTemp('mldx_metadata_last_');
@@ -22,6 +49,10 @@ void main() {
     final sources = Directory('${root.path}/sources');
     await support.create();
     await sources.create();
+    final testKey = Uint8List.fromList(
+      List<int>.generate(64, (index) => index),
+    );
+    await File('${support.path}/global_mold.key').writeAsBytes(testKey);
     const channel = MethodChannel('plugins.flutter.io/path_provider');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -129,6 +160,13 @@ void main() {
       claveSql: sqlPassword,
       molde: moldName,
     );
+    final keyFile = File('${support.path}/global_mold.key');
+    await keyFile.delete();
+    await expectLater(
+      CreateMoldeSql.filasDe(claveSql: sqlPassword, molde: moldName),
+      throwsA(isA<StateError>()),
+    );
+    await keyFile.writeAsBytes(testKey, flush: true);
     for (final file in byTag) {
       final clear = await CreateMoldeSql.pedirRango(
         claveSql: sqlPassword,
@@ -222,6 +260,10 @@ void main() {
     final sourcesDir = Directory('${root.path}/sources');
     await support.create();
     await sourcesDir.create();
+    final testKey = Uint8List.fromList(
+      List<int>.generate(64, (index) => index),
+    );
+    await File('${support.path}/global_mold.key').writeAsBytes(testKey);
     addTearDown(() => root.delete(recursive: true));
 
     final recorder = ui.PictureRecorder();
