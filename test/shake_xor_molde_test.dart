@@ -95,8 +95,10 @@ void main() {
     final sources = Directory('${root.path}/sources');
     await support.create();
     await sources.create();
-    final testKey = Uint8List.fromList(
-      List<int>.generate(64, (index) => index),
+    final testKey = await ShakeArgon.deriveKey(
+      passphrase: 'CI v4 round-trip master passphrase',
+      palabraClave: 'CI v4 round-trip master keyword',
+      bits: 512,
     );
     await File('${support.path}/global_mold.key').writeAsBytes(testKey);
     const channel = MethodChannel('plugins.flutter.io/path_provider');
@@ -150,6 +152,7 @@ void main() {
     expect(info, isNotNull);
     final mold = info!;
     final ring = await ClavesApp().llaveGlobalMolde();
+    expect(ring, testKey);
     final metadataKey = await ClavesMoldeV3.derivarClaveMetadatosV4(
       claveMolde: moldPassword,
       anillo: ring,
