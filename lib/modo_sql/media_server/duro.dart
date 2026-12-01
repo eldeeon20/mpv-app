@@ -92,6 +92,8 @@ class Duro {
     Uint8List? salArchivo,
     SendPort? progreso,
     bool escribirSal = true,
+    bool soloMemoria = false,
+    SendPort? salidaCrudo,
   }) async {
     final origenAbs = File(origen).absolute.path;
     final destinoAbs = File(destino).absolute.path;
@@ -114,6 +116,8 @@ class Duro {
           'destino': destino,
           'tamanoEsperado': tamanoEsperado,
           'progreso': progreso,
+          'soloMemoria': soloMemoria,
+          'salidaCrudo': salidaCrudo,
         }));
     return (bytes: r['bytes'] as int, sha256: r['sha256'] as String);
   }
@@ -354,6 +358,8 @@ Future<Map<String, Object?>> _cifrarArchivoADisco(
   // SHA-256 del archivo ENTERO, calculado en la misma pasada del cifrado.
   final digest = hashlib.sha256.createSink();
   final progreso = m['progreso'] as SendPort?;
+  final soloMemoria = m['soloMemoria'] as bool? ?? false;
+  final salidaCrudo = m['salidaCrudo'] as SendPort?;
   if (modo != Duro.modoV3 && modo != Duro.modoV4) {
     throw ArgumentError.value(modo, 'modo', 'modo de cifrado no soportado');
   }
@@ -365,11 +371,14 @@ Future<Map<String, Object?>> _cifrarArchivoADisco(
   RandomAccessFile? salida;
   var procesado = 0;
   try {
-    final archivoSalida =
-        File(m['destino'] as String).openSync(mode: FileMode.append);
-    salida = archivoSalida;
-    if (modo == Duro.modoV4 && (m['escribirSal'] as bool? ?? true)) {
-      archivoSalida.writeFromSync(fileSalt!);
+    RandomAccessFile? archivoSalida;
+    if (!soloMemoria) {
+      archivoSalida =
+          File(m['destino'] as String).openSync(mode: FileMode.append);
+      salida = archivoSalida;
+      if (modo == Duro.modoV4 && (m['escribirSal'] as bool? ?? true)) {
+        archivoSalida.writeFromSync(fileSalt!);
+      }
     }
     final stream = modo == Duro.modoV3
         ? ShakeXorMolde.iniciarFlujoArchivo(
@@ -393,7 +402,13 @@ Future<Map<String, Object?>> _cifrarArchivoADisco(
               input: trozo,
             )
           : stream.xorNext(trozo, chunkIndex: indice);
-      archivoSalida.writeFromSync(paquete);
+      if (soloMemoria) {
+        // El hilo solo cifra: manda el paquete con suoffset relativo
+        // y el llamador lo escribe directo en el rango del .mld.
+        salidaCrudo?.send([procesado, paquete]);
+      } else {
+        archivoSalida!.writeFromSync(paquete);
+      }
       procesado += trozo.length;
       indice++;
       progreso?.send(procesado);

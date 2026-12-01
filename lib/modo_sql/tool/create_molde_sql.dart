@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:hashlib/hashlib.dart' as hashlib;
 import 'package:path_provider/path_provider.dart';
 
 import '../app/claves_app.dart';
@@ -464,7 +465,6 @@ class CreateMoldeSql {
     for (final f in fuentes) {
       totalBytes += await f.length();
     }
-    var bytesHechos = 0;
 
     final destino = await MediaBase.archivoMolde(nombre);
     if (await destino.exists()) {
@@ -483,10 +483,10 @@ class CreateMoldeSql {
     } finally {
       cajaInicial.cerrar();
     }
-    final temporal = File(
-      '${destino.path}.building_${DateTime.now().microsecondsSinceEpoch}',
-    );
-    final finalized = File('${temporal.path}.finalizing');
+    // Escritura directa: un solo archivo .mld, los hilos escriben en
+    // sus rangos. No hay .building, .finalizing ni archivos parciales.
+    await destino.parent.create(recursive: true);
+    final rafFinal = File(destino.path).openSync(mode: FileMode.write);
     final sal = Duro.nuevaSal();
     final salBytes = ShakeXorMolde.salDesdeHex(sal);
     final iniciado = DateTime.now();
@@ -527,15 +527,10 @@ class CreateMoldeSql {
 
     var conPrevias = 0;
     var fileId = 0;
-    await temporal.create(recursive: true);
-    await temporal.writeAsBytes(
-      ShakeXorMolde.crearCabecera(
-        salBytes,
-        formatVersion:
-            esV4 ? ShakeXorMolde.version : ShakeXorMolde.legacyVersion,
-      ),
-      flush: true,
-    );
+    // Cada trabajo conoce su offset y tamaño antes de empezar: dos
+    // hilos cifran y escriben rangos distintos del MISMO .mld.
+    final trabajos = <Map<String, Object?>>[];
+    final temporalesPrevias = <File>[];
     try {
       var idx = 0;
       for (final f in fuentes) {
@@ -552,7 +547,6 @@ class CreateMoldeSql {
         // Sin esto la bitácora se queda en "cifrando…" horas.
         log?.call('· [$idx/${fuentes.length}] $nombreRel '
             '(${(tam / 1048576).toStringAsFixed(1)}MB)');
-        progreso?.call(bytesHechos, totalBytes, nombreRel);
         final fecha = (await f.lastModified()).millisecondsSinceEpoch;
         final idOriginal = fileId++;
         final salArchivoHex = esV4 ? nuevoSaltArchivo() : null;
@@ -578,75 +572,58 @@ class CreateMoldeSql {
                     nombre: nombreRel,
                     salHex: sal,
                   );
-        final puerto = ReceivePort();
-        final sub = puerto.listen((v) {
-          if (v is int && totalBytes > 0) {
-            progreso?.call(
-              (bytesHechos + v).clamp(0, totalBytes),
-              totalBytes,
-              nombreRel,
-            );
-          }
-        });
-        late final ({int bytes, String sha256}) cifradoArchivo;
-        try {
-          cifradoArchivo = await Duro.cifrarArchivoADiscoHilo(
-            claveArchivo: claveArchivo,
-            passphrase: pass,
-            sal: salBytes,
-            fileIndex: fileIndex,
-            trozoClaro: trozoArchivo,
-            origen: f.path,
-            destino: temporal.path,
-            tamanoEsperado: tam,
-            modo: cifrado,
-            salArchivo: salArchivoBytes,
-            progreso: puerto.sendPort,
-            escribirSal: false,
-          );
-        } finally {
-          await sub.cancel();
-          puerto.close();
-        }
-        // El SHA-256 salió de la MISMA pasada del cifrado.
-        final hashArchivo = cifradoArchivo.sha256;
-        bytesHechos += tam;
-        progreso?.call(bytesHechos, totalBytes, nombreRel);
-        final guardado = _largoGuardado(tam, trozoArchivo);
-        // Sin salt en claro: el offset apunta directo al ciphertext.
-        final payloadOffset = offset;
         final tagsF = porArchivo[nombreRel] ?? comunes;
+        final entradaIdx = archivosManifiesto.length;
+        final payloadOffset = offset;
+        offset += _largoGuardado(tam, trozoArchivo);
         archivosManifiesto.add({
-          'index': archivosManifiesto.length,
+          'index': entradaIdx,
           if (esV4) 'fileId': idOriginal,
           'name': nombreRel,
           'offset': payloadOffset,
           'length': tam,
           if (esV4) 'chunkSize': trozoArchivo,
-          'sha256': hashArchivo,
+          'sha256': '',
           'format': _formato(nombreRel),
           'modified': fecha,
           if (!esV4) 'tags': tagsF,
           if (salArchivoHex != null) 'salt': salArchivoHex,
         });
-        if (esV4) {
-          for (final tag in tagsF) {
-            etiquetasV4.add({'id': idOriginal, 'tag': tag});
-          }
-        } else {
-          filas.add(MediaBase.filaArchivo(
+        Map<String, Object?>? fila;
+        if (!esV4) {
+          fila = MediaBase.filaArchivo(
             molde: nombre,
             nombre: nombreRel,
             formato: _formato(nombreRel),
             tamano: tam,
             inicio: payloadOffset,
-            fin: payloadOffset + guardado,
+            fin: offset,
             fecha: fecha,
             tags: tagsF,
             trozo: trozoArchivo,
-          ));
+          );
+          filas.add(fila);
         }
-        offset = payloadOffset + guardado;
+        if (esV4) {
+          for (final tag in tagsF) {
+            etiquetasV4.add({'id': idOriginal, 'tag': tag});
+          }
+        }
+        trabajos.add({
+          'clave': claveArchivo,
+          'passphrase': pass,
+          'sal': salBytes,
+          'fileIndex': fileIndex,
+          'trozo': trozoArchivo,
+          'origen': f.path,
+          'tam': tam,
+          'modo': cifrado,
+          'salArchivo': salArchivoBytes,
+          'nombre': nombreRel,
+          'entrada': entradaIdx,
+          'offsetBase': payloadOffset,
+          'fila': fila,
+        });
         try {
           final previas = await PreviewMolde.generar(
             ruta: f.path,
@@ -677,54 +654,55 @@ class CreateMoldeSql {
               '${Directory.systemTemp.path}/prev_'
               '${DateTime.now().microsecondsSinceEpoch}_$i.tmp',
             );
-            try {
-              await tmpP.writeAsBytes(bytes, flush: true);
-              final previaCifrada = await Duro.cifrarArchivoADiscoHilo(
-                claveArchivo: clavePrevia,
-                passphrase: pass,
-                sal: salBytes,
-                fileIndex: fileIndexPrevia,
-                trozoClaro: trozoPrevia,
-                origen: tmpP.path,
-                destino: temporal.path,
-                tamanoEsperado: bytes.length,
-                modo: cifrado,
-                salArchivo: salPrevia,
-                escribirSal: false,
+            await tmpP.writeAsBytes(bytes, flush: true);
+            temporalesPrevias.add(tmpP);
+            final entradaIdx = archivosManifiesto.length;
+            final payloadOffsetP = offset;
+            offset += _largoGuardado(bytes.length, trozoPrevia);
+            archivosManifiesto.add({
+              'index': entradaIdx,
+              if (esV4) 'parentId': idOriginal,
+              'name': nombrePrevia,
+              'offset': payloadOffsetP,
+              'length': bytes.length,
+              if (esV4) 'chunkSize': trozoPrevia,
+              'sha256': '',
+              'format': 'prev',
+              'modified': fecha,
+              if (!esV4) 'tags': const <String>[],
+              if (salPreviaHex != null) 'salt': salPreviaHex,
+            });
+            Map<String, Object?>? filaPrevia;
+            if (!esV4) {
+              filaPrevia = MediaBase.filaArchivo(
+                molde: nombre,
+                nombre: nombrePrevia,
+                formato: 'prev',
+                tamano: bytes.length,
+                inicio: payloadOffsetP,
+                fin: offset,
+                fecha: fecha,
+                tags: const [],
+                trozo: trozoPrevia,
               );
-              final guardadoP = _largoGuardado(bytes.length, trozoPrevia);
-              final payloadOffsetP = offset;
-              archivosManifiesto.add({
-                'index': archivosManifiesto.length,
-                if (esV4) 'parentId': idOriginal,
-                'name': nombrePrevia,
-                'offset': payloadOffsetP,
-                'length': bytes.length,
-                if (esV4) 'chunkSize': trozoPrevia,
-                'sha256': previaCifrada.sha256,
-                'format': 'prev',
-                'modified': fecha,
-                if (!esV4) 'tags': const <String>[],
-                if (salPreviaHex != null) 'salt': salPreviaHex,
-              });
-              if (!esV4) {
-                filas.add(MediaBase.filaArchivo(
-                  molde: nombre,
-                  nombre: nombrePrevia,
-                  formato: 'prev',
-                  tamano: bytes.length,
-                  inicio: payloadOffsetP,
-                  fin: payloadOffsetP + guardadoP,
-                  fecha: fecha,
-                  tags: const [],
-                  trozo: trozoPrevia,
-                ));
-              }
-              offset = payloadOffsetP + guardadoP;
-              conPrevias++;
-            } finally {
-              if (await tmpP.exists()) await tmpP.delete();
+              filas.add(filaPrevia);
             }
+            trabajos.add({
+              'clave': clavePrevia,
+              'passphrase': pass,
+              'sal': salBytes,
+              'fileIndex': fileIndexPrevia,
+              'trozo': trozoPrevia,
+              'origen': tmpP.path,
+              'tam': bytes.length,
+              'modo': cifrado,
+              'salArchivo': salPrevia,
+              'nombre': nombrePrevia,
+              'entrada': entradaIdx,
+              'offsetBase': payloadOffsetP,
+              'fila': filaPrevia,
+            });
+            conPrevias++;
           }
           if (previas.isEmpty && PreviewMolde.esVideo(_formato(nombreRel))) {
             log?.call('⚠ sin previas de video: $nombreRel');
@@ -733,6 +711,70 @@ class CreateMoldeSql {
           log?.call('✗ previa "$nombreRel": $e');
         }
       }
+      // 2 hilos. Cada trabajo ya sabe su offset base y su tamaño; los
+      // paquetes cifrados se escriben DIRECTO en ese rango del .mld.
+      final avances = List<int>.filled(trabajos.length, 0);
+      var siguiente = 0;
+      Future<void> worker() async {
+        while (true) {
+          final i = siguiente++;
+          if (i >= trabajos.length) return;
+          final j = trabajos[i];
+          final base = j['offsetBase'] as int;
+          final puerto = ReceivePort();
+          final sub = puerto.listen((v) {
+            if (v is int) {
+              avances[i] = v;
+              var suma = 0;
+              for (final a in avances) {
+                suma += a;
+              }
+              progreso?.call(
+                suma > totalBytes ? totalBytes : suma,
+                totalBytes,
+                '${j['nombre']}',
+              );
+            }
+          });
+          final crudo = ReceivePort();
+          final subCrudo = crudo.listen((v) {
+            if (v is List && v.length == 2 && v[1] is Uint8List) {
+              rafFinal.setPositionSync(base + (v[0] as int));
+              rafFinal.writeFromSync(v[1] as Uint8List);
+            }
+          });
+          try {
+            final r = await Duro.cifrarArchivoADiscoHilo(
+              claveArchivo: j['clave'] as Uint8List,
+              passphrase: j['passphrase'] as String,
+              sal: j['sal'] as Uint8List,
+              fileIndex: j['fileIndex'] as int,
+              trozoClaro: j['trozo'] as int,
+              origen: j['origen'] as String,
+              destino: destino.path,
+              tamanoEsperado: j['tam'] as int,
+              modo: j['modo'] as String,
+              salArchivo: j['salArchivo'] as Uint8List?,
+              progreso: puerto.sendPort,
+              escribirSal: false,
+              soloMemoria: true,
+              salidaCrudo: crudo.sendPort,
+            );
+            archivosManifiesto[j['entrada'] as int]['sha256'] = r.sha256;
+          } finally {
+            await sub.cancel();
+            puerto.close();
+            await subCrudo.cancel();
+            crudo.close();
+          }
+        }
+      }
+      await Future.wait([worker(), worker()]);
+      for (final t in temporalesPrevias) {
+        if (await t.exists()) await t.delete();
+      }
+      progreso?.call(totalBytes, totalBytes, '');
+
       final manifiestoClaro = ShakeXorMolde.codificarManifiesto(
         archivosManifiesto,
         formatVersion:
@@ -752,32 +794,28 @@ class CreateMoldeSql {
               manifestLength: manifiestoCifrado.length,
             );
       final manifestOffset = offset;
-      final raf = temporal.openSync(mode: FileMode.append);
-      try {
-        raf.writeFromSync(manifiestoCifrado);
-        if (footer.isNotEmpty) raf.writeFromSync(footer);
-      } finally {
-        raf.closeSync();
-      }
-      if (esV4) {
-        final sink = finalized.openWrite();
-        try {
-          sink.add(ShakeXorMolde.crearCabecera(
-            salBytes,
-            manifestOffset: manifestOffset,
-            manifestLength: manifiestoCifrado.length,
-          ));
-          await sink.addStream(temporal.openRead(
-            ShakeXorMolde.headerLength,
-          ));
-          await sink.flush();
-        } finally {
-          await sink.close();
-        }
-        await temporal.delete();
-        await finalized.rename(temporal.path);
-      }
+      rafFinal.setPositionSync(manifestOffset);
+      rafFinal.writeFromSync(manifiestoCifrado);
+      if (footer.isNotEmpty) rafFinal.writeFromSync(footer);
       final totalMolde = offset + manifiestoCifrado.length + footer.length;
+
+      final cabecera = ShakeXorMolde.crearCabecera(
+        salBytes,
+        formatVersion:
+            esV4 ? ShakeXorMolde.version : ShakeXorMolde.legacyVersion,
+        manifestOffset: manifestOffset,
+        manifestLength: manifiestoCifrado.length,
+      );
+      rafFinal.setPositionSync(0);
+      rafFinal.writeFromSync(cabecera);
+      rafFinal.closeSync();
+
+      // Firma final: una sola pasada sobre el .mld ya terminado.
+      final digest = hashlib.sha256.createSink();
+      await for (final trozo in File(destino.path).openRead()) {
+        digest.add(trozo);
+      }
+      final hashMld = digest.digest().hex();
       final caja = await abrirIndice(claveSql: clave, molde: nombre);
       var movido = false;
       try {
@@ -806,7 +844,6 @@ class CreateMoldeSql {
             'sal': sal,
             'cifrado': cifrado,
           });
-          await temporal.rename(destino.path);
           movido = true;
           caja.db.execute('COMMIT;');
         } catch (_) {
@@ -823,7 +860,6 @@ class CreateMoldeSql {
       final hechoTotal = totalMolde;
       log?.call('· previas guardadas en $conPrevias archivo(s)');
       if (passIndice != null && passIndice.isNotEmpty) {
-        final hashMld = await ShakeXorMolde.sha256Archivo(destino.path);
         await Indice.registrar(
           pass: passIndice,
           nombre: nombre,
@@ -844,8 +880,14 @@ class CreateMoldeSql {
           '${reloj.elapsedMilliseconds} ms · modo $cifrado');
       return hechoN;
     } finally {
-      if (await temporal.exists()) await temporal.delete();
-      if (await finalized.exists()) await finalized.delete();
+      for (final t in temporalesPrevias) {
+        try {
+          if (await t.exists()) await t.delete();
+        } catch (_) {}
+      }
+      try {
+        rafFinal.closeSync();
+      } catch (_) {}
     }
   }
 

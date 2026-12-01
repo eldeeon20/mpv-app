@@ -54,6 +54,12 @@ extension MoldesCrudExt on _MediaBlockScreenState {
             _crearTotal = total;
             _crearArchivo = archivo;
           });
+          // Al 100% ya no sigue contando segundos: lo que queda
+          // (manifiesto + índice) es instantáneo para la barra.
+          if (total > 0 && hechos >= total) {
+            _crearReloj?.cancel();
+            _crearReloj = null;
+          }
         },
       );
       _add('✓ molde "$nombre.mld" con $n archivos '
