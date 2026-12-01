@@ -512,5 +512,49 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
     } catch (e) {
       _add('✗ mover: $e');
     }
+
+    Future<void> _renombrarCarpeta(String carpeta) async {
+      final ctrl = TextEditingController(text: carpeta);
+      final nuevo = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Renombrar carpeta del índice'),
+          content: TextField(
+            controller: ctrl,
+            decoration: const InputDecoration(
+              labelText: 'Nombre (vacío = raíz, admite a/b)',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => Navigator.pop(ctx, ctrl.text.trim()),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+              child: const Text('Guardar'),
+            ),
+          ],
+        ),
+      );
+      ctrl.dispose();
+      if (nuevo == null || !mounted) return;
+      final de = Indice.sanearCarpeta(carpeta);
+      final a = Indice.sanearCarpeta(nuevo);
+      if (a == de) return;
+      if (a.contains('..') || a.startsWith('$de/')) {
+        _add('✗ nombre de carpeta inválido: "$nuevo"');
+        return;
+      }
+      try {
+        await Indice.renombrarCarpeta(await _passIndice(), de, a);
+        _add('✓ carpeta "$de" → ${a.isEmpty ? "(raíz)" : a} (solo índice)');
+        await _refrescarMoldes();
+      } catch (e) {
+        _add('✗ renombrar carpeta "$de": $e');
+      }
+    }
   }
 }

@@ -31,10 +31,11 @@ class ListaMoldes extends StatefulWidget {
   /// Mover a otra carpeta (null = sin botón: grid/lista).
   final void Function(String nombre)? onMover;
 
-  /// Repo+token HF del molde (null = sin botón: grid/lista).
-  /// Sin esto no se puede bajar lo subido (círculo: sin abrir no
-  /// había dónde poner el token).
-  final void Function(String nombre)? onHf;
+  /// Renombrar la carpeta del índice (null = sin botón).
+  final void Function(String carpeta)? onRenombrarCarpeta;
+
+  /// Muestra destinos y nombres remotos HF + Telegram.
+  final void Function(String nombre)? onNube;
 
   /// Selección múltiple para subir (vacío = sin modo selección).
   /// null = sin selección (grid/lista).
@@ -59,7 +60,8 @@ class ListaMoldes extends StatefulWidget {
     this.carpetas = const {},
     this.aliasPorMolde = const {},
     this.onMover,
-    this.onHf,
+    this.onRenombrarCarpeta,
+    this.onNube,
     this.seleccion,
     this.onToggleSel,
     this.onToggleCarpeta,
@@ -218,7 +220,20 @@ class _ListaMoldesState extends State<ListaMoldes> {
             '${_cuantos(s)} molde(s)'
             '${conChecks && marcados > 0 ? ' · $marcados check' : ''}',
             style: const TextStyle(fontSize: 10)),
-        trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.onRenombrarCarpeta != null)
+              IconButton(
+                icon: const Icon(Icons.drive_file_rename_outline, size: 18),
+                tooltip: 'Renombrar carpeta (solo índice)',
+                onPressed: () => widget.onRenombrarCarpeta!(
+                  _vista.isEmpty ? s : '$_vista/$s',
+                ),
+              ),
+            const Icon(Icons.chevron_right_rounded, size: 20),
+          ],
+        ),
         selected: todos || algunos,
         onTap: () => setState(() => _vista =
             vista.isEmpty ? s : '$vista/$s'),
@@ -288,12 +303,12 @@ class _ListaMoldesState extends State<ListaMoldes> {
             ? null
             : () => widget.onToggleSel!(m.nombre),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (widget.onHf != null)
+          if (widget.onNube != null)
             IconButton(
               icon: const Icon(Icons.cloud_rounded,
                   size: 18, color: Colors.lightBlueAccent),
-              tooltip: 'Repo+token HF (sin abrir)',
-              onPressed: () => widget.onHf!(m.nombre),
+              tooltip: 'Ver respaldos HF y Telegram',
+              onPressed: () => widget.onNube!(m.nombre),
             ),
           if (widget.onMover != null)
             IconButton(

@@ -1051,7 +1051,8 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
           carpetas: _carpetaPorMolde,
           aliasPorMolde: _aliasPorMolde,
           onMover: _moverMoldeCarpeta,
-          onHf: _hfDeMolde,
+          onRenombrarCarpeta: _renombrarCarpeta,
+          onNube: _nubeDeMolde,
           seleccion: _selSubir,
           onToggleSel: (n) => setState(() {
             if (!_selSubir.remove(n)) _selSubir.add(n);

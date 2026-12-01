@@ -2,6 +2,98 @@ part of '../mediablock_screen.dart';
 
 /// Extensión de MediaBlockScreen (ver mediablock_screen.dart).
 extension HfFlujosExt on _MediaBlockScreenState {
+  Future<void> _nubeDeMolde(String nombre) async {
+    try {
+      final pass = await _passIndice();
+      final ent = await Indice.entrada(pass: pass, nombre: nombre);
+      if (ent == null || !mounted) return;
+
+      final destinos =
+          await Indice.destinosMolde(pass: pass, nombre: nombre);
+      final manifiesto =
+          await Indice.manifiestoTelegram(pass: pass, nombre: nombre);
+      final repos = <String>{
+        for (final d in destinos)
+          if ('${d['provider']}' == 'huggingface' &&
+              '${d['repo']}'.isNotEmpty)
+            '${d['repo']}',
+      };
+      final repoAnterior = '${ent['hf_repo'] ?? ''}';
+      if (repos.isEmpty && repoAnterior.isNotEmpty) repos.add(repoAnterior);
+
+      var hashMld = '${ent['hash_mld'] ?? ''}';
+      final mldRuta = '${ent['mld_ruta'] ?? ''}';
+      final tieneTelegram = '${manifiesto?['modo'] ?? ''}' == 'bot';
+      if (hashMld.isEmpty && tieneTelegram && await File(mldRuta).exists()) {
+        hashMld = await ShakeXorMolde.hashManifiestoArchivo(mldRuta);
+      }
+      final hashSql = '${ent['hash_sql'] ?? ''}';
+
+      final accountId = '${manifiesto?['account_id'] ?? ''}';
+      final cuentaTelegram = accountId.isEmpty
+          ? null
+          : await Indice.cuentaNube(pass: pass, id: accountId);
+      final chatId = '${manifiesto?['chat_id'] ?? ''}';
+
+      if (!mounted) return;
+      final editarHf = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Respaldos de "$nombre"'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Hugging Face',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  if (repos.isEmpty)
+                    const Text('Sin respaldo HF registrado.')
+                  else
+                    for (final repo in repos)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          '$repo\n'
+                          'MLD: ${hashMld.isEmpty ? '(hash pendiente)' : '$hashMld.mld'}\n'
+                          'SQL: ${hashSql.isEmpty ? '(hash pendiente)' : '$hashSql.sql'}',
+                        ),
+                      ),
+                  const SizedBox(height: 14),
+                  const Text('Telegram Bot',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  if (!tieneTelegram)
+                    const Text('Sin respaldo Telegram registrado.')
+                  else
+                    Text(
+                      '${cuentaTelegram?.nombre ?? 'Cuenta no disponible'}'
+                      '${chatId.isEmpty ? '' : ' · chat $chatId'}\n'
+                      'Archivos: ${hashMld.isEmpty ? '(hash no disponible)' : '$hashMld.mld (partes), $hashMld.hash.db, $hashMld.sql.db'}',
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cerrar'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Configurar HF'),
+            ),
+          ],
+        ),
+      );
+      if (editarHf == true && mounted) await _hfDeMolde(nombre);
+    } catch (e) {
+      _add('✗ consultar respaldos de "$nombre": $e');
+    }
+  }
+
   /// Sube los seleccionados (cada uno a SU repo; por hash salta
   /// lo que ya está arriba). Log por molde + resumen.
   Future<void> _subirSeleccionados() async {

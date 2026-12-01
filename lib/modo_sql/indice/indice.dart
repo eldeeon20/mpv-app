@@ -1283,6 +1283,29 @@ class Indice {
     );
   }
 
+  /// Renombra una carpeta del índice (solo `carpeta`, no toca .mld/SQL).
+  static Future<void> renombrarCarpeta(
+    String pass,
+    String de,
+    String a,
+  ) async {
+    final caja = await _caja(pass);
+    try {
+      final filas = caja.db.select('SELECT nombre, carpeta FROM indice;');
+      for (final r in filas) {
+        final c = '${r['carpeta'] ?? ''}';
+        if (c != de && !c.startsWith('$de/')) continue;
+        final nuevo = a.isEmpty ? '' : '$a${c.substring(de.length)}';
+        caja.db.execute('UPDATE indice SET carpeta = ? WHERE nombre = ?;', [
+          nuevo,
+          '${r['nombre']}',
+        ]);
+      }
+    } finally {
+      caja.cerrar();
+    }
+  }
+
   static Future<void> quitar({
     required String pass,
     required String nombre,
