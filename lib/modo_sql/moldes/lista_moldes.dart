@@ -324,6 +324,22 @@ class _ListaMoldesState extends State<ListaMoldes> {
               tooltip: 'Mover de carpeta (solo índice)',
               onPressed: () => widget.onMover!(m.nombre),
             ),
+          if (widget.onRenombrarCarpeta != null && widget.onMover != null)
+            IconButton(
+              icon: const Icon(Icons.drive_file_rename_outline,
+                  size: 18, color: Colors.lightBlueAccent),
+              tooltip: _carpetaDe(m.nombre).isEmpty
+                  ? 'Crear carpeta para este molde'
+                  : 'Renombrar su carpeta',
+              onPressed: () {
+                final carpeta = _carpetaDe(m.nombre);
+                if (carpeta.isEmpty) {
+                  widget.onMover!(m.nombre);
+                } else {
+                  widget.onRenombrarCarpeta!(carpeta);
+                }
+              },
+            ),
           if (widget.conBorrar)
             IconButton(
               icon: const Icon(Icons.delete_outline_rounded,
