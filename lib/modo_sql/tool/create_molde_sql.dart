@@ -737,7 +737,12 @@ class CreateMoldeSql {
             }
           });
           final crudo = ReceivePort();
+          final finCrudo = Completer<void>();
           final subCrudo = crudo.listen((v) {
+            if (v is List && v.isNotEmpty && v[0] == 'fin') {
+              if (!finCrudo.isCompleted) finCrudo.complete();
+              return;
+            }
             if (v is List && v.length == 2 && v[1] is Uint8List) {
               rafFinal.setPositionSync(base + (v[0] as int));
               rafFinal.writeFromSync(v[1] as Uint8List);
@@ -761,6 +766,9 @@ class CreateMoldeSql {
               salidaCrudo: crudo.sendPort,
             );
             archivosManifiesto[j['entrada'] as int]['sha256'] = r.sha256;
+            // Esperar la marca 'fin': los paquetes llegan por mensaje
+            // y si se cierra el puerto antes se pierden rangos.
+            await finCrudo.future;
           } finally {
             await sub.cancel();
             puerto.close();

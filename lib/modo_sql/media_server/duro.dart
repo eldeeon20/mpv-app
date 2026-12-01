@@ -419,6 +419,7 @@ Future<Map<String, Object?>> _cifrarArchivoADisco(
         '($procesado bytes leídos, $tamanoEsperado esperados)',
       );
     }
+    if (soloMemoria) salidaCrudo?.send(['fin', 0]);
     return {
       'bytes': procesado,
       'sha256': digest.digest().hex(),
