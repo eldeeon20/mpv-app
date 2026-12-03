@@ -105,6 +105,8 @@ class Indice {
     db.execute('CREATE TABLE IF NOT EXISTS indice_hf(repo TEXT, token TEXT);');
     db.execute(
         'CREATE TABLE IF NOT EXISTS telegram_bot_config(token TEXT, chat_id TEXT);');
+    db.execute(
+        'CREATE TABLE IF NOT EXISTS kaggle_config(username TEXT, key TEXT);');
     db.execute('CREATE TABLE IF NOT EXISTS cloud_accounts('
         'account_id TEXT PRIMARY KEY, provider TEXT NOT NULL, name TEXT NOT NULL, '
         'destination TEXT NOT NULL, secret TEXT NOT NULL);');
@@ -1110,6 +1112,42 @@ class Indice {
         for (final row in rows)
           if ('${row['nombre'] ?? ''}'.isNotEmpty) '${row['nombre']}',
       };
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  /// Token de API de Kaggle (username + key), guardado en index.db cifrado.
+  static Future<void> guardarCredencialesKaggle({
+    required String pass,
+    required String username,
+    required String key,
+  }) async {
+    if (username.trim().isEmpty || key.trim().isEmpty) {
+      throw ArgumentError('username y key de Kaggle son obligatorios');
+    }
+    final caja = await _caja(pass);
+    try {
+      caja.db.execute('DELETE FROM kaggle_config;');
+      caja.db.execute(
+        'INSERT INTO kaggle_config(username, key) VALUES (?, ?);',
+        [username.trim(), key.trim()],
+      );
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  static Future<({String username, String key})> credencialesKaggle(
+      String pass) async {
+    final caja = await _caja(pass);
+    try {
+      final r = caja.db.select('SELECT username, key FROM kaggle_config LIMIT 1;');
+      if (r.isEmpty) return (username: '', key: '');
+      return (
+        username: '${r.first['username'] ?? ''}',
+        key: '${r.first['key'] ?? ''}',
+      );
     } finally {
       caja.cerrar();
     }

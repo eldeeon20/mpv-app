@@ -464,6 +464,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           CreateMoldeSql.remoto =
               (molde, absoluto, largo) => _telegramBot.leerRango(
                     token: legacy.token,
+                    molde: molde,
                     manifest: manifest,
                     start: absoluto,
                     length: largo,

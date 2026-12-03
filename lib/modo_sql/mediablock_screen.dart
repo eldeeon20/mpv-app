@@ -45,6 +45,8 @@ import 'preview_molde.dart';
 import 'puente_hf.dart';
 import '../services/hf.dart';
 import '../services/telegram_bot_storage.dart';
+import '../services/kaggle_service.dart';
+import '../services/tg_parte_cache.dart';
 import '../services/telegram_mld_manifest_store.dart';
 import '../services/telegram_user_account.dart';
 import 'tool/create_molde_sql.dart';
@@ -145,7 +147,10 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   final _telegramPhoneCtrl = TextEditingController();
   final _telegramCodeCtrl = TextEditingController();
   final _telegramPasswordCtrl = TextEditingController();
-  final _telegramBot = TelegramBotStorage();
+  final _telegramBot = TelegramBotStorage(cachePartes: TgParteCache.instance);
+  final _kaggle = KaggleService();
+  final _kaggleUserCtrl = TextEditingController();
+  final _kaggleKeyCtrl = TextEditingController();
   final _telegramUser = TelegramUserAccount();
   StreamSubscription<TelegramUserAuth>? _telegramAuthSub;
   TelegramUserAuthStep _telegramUserStep = TelegramUserAuthStep.disconnected;
@@ -239,6 +244,9 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     _hfIndiceRepoCtrl.dispose();
     _hfIndiceTokenCtrl.dispose();
     _telegramBot.close();
+    _kaggle.cerrar();
+    _kaggleUserCtrl.dispose();
+    _kaggleKeyCtrl.dispose();
     _telegramApiIdCtrl.dispose();
     _telegramApiHashCtrl.dispose();
     _telegramPhoneCtrl.dispose();
@@ -432,36 +440,13 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                   ),
                   padding:
                       const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
-                  child: TabBar(
-                    controller: _tabs,
-                    dividerColor: Colors.transparent,
-                    indicatorSize: TabBarIndicatorSize.tab,
-                    indicator: BoxDecoration(
-                      color: Paleta.acentoSuave(context),
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    labelColor: Paleta.acento(context),
-                    unselectedLabelColor: Paleta.suave(context),
-                    labelStyle: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    unselectedLabelStyle: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    labelPadding: EdgeInsets.zero,
-                    tabs: const [
-                      Tab(icon: Icon(Icons.grid_view_rounded), text: 'Previas'),
-                      Tab(
-                          icon: Icon(Icons.folder_open_rounded),
-                          text: 'Archivos'),
-                      Tab(
-                          icon: Icon(Icons.add_circle_outline_rounded),
-                          text: 'Crear'),
-                      Tab(
-                          icon: Icon(Icons.inventory_2_outlined),
-                          text: 'Moldes'),
+                  // Barra inferior sin "Crear": ese botón vive arriba
+                  // a la derecha. El controlador sigue con 4 páginas.
+                  child: Row(
+                    children: [
+                      _barraBoton(0, Icons.grid_view_rounded, 'Previas'),
+                      _barraBoton(1, Icons.folder_open_rounded, 'Archivos'),
+                      _barraBoton(3, Icons.inventory_2_outlined, 'Moldes'),
                     ],
                   ),
                 ),
@@ -617,6 +602,31 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                         TextStyle(fontSize: 12, color: Paleta.suave(context)),
                   ),
                   const SizedBox(height: 8),
+                  const Text('Kaggle (token de API)',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  campoTexto(_kaggleUserCtrl, 'username de Kaggle'),
+                  const SizedBox(height: 6),
+                  campoTexto(_kaggleKeyCtrl, 'key del token', oculto: true),
+                  const SizedBox(height: 6),
+                  FilledButton.tonalIcon(
+                    onPressed: () async {
+                      try {
+                        await Indice.guardarCredencialesKaggle(
+                          pass: await _passIndice(),
+                          username: _kaggleUserCtrl.text,
+                          key: _kaggleKeyCtrl.text,
+                        );
+                        _add('✓ credenciales de Kaggle guardadas');
+                      } catch (e) {
+                        _add('✗ Kaggle: $e');
+                      }
+                    },
+                    icon: const Icon(Icons.save_rounded, size: 16),
+                    label: const Text('Guardar token Kaggle',
+                        style: TextStyle(fontSize: 11)),
+                  ),
+                  const SizedBox(height: 12),
                   const Text('Límites de caché',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 4),
@@ -637,6 +647,25 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                       final c = _cache;
                       if (c != null) c.limiteBytes = _limiteTrozosKb * 1024;
                       _guardarAjustes();
+                    },
+                  ),
+                  Text('Partes Telegram en disco: '
+                      '${Settings.instance.tgPartesCacheMax} '
+                      '(${fmtBytes(Settings.instance.tgPartesCacheMax * 19 * 1024 * 1024)})'),
+                  Slider(
+                    min: 0,
+                    max: 300,
+                    divisions: 30,
+                    value: Settings.instance.tgPartesCacheMax
+                        .toDouble()
+                        .clamp(0, 300),
+                    label: '${Settings.instance.tgPartesCacheMax}',
+                    onChanged: (v) async {
+                      final n = v.round();
+                      setState(() => Settings.instance.tgPartesCacheMax = n);
+                      TgParteCache.instance.limitePartes = n;
+                      await TgParteCache.instance.evictar(hasta: n);
+                      await Settings.instance.save();
                     },
                   ),
                   Text(
@@ -804,6 +833,69 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     );
   }
 
+  /// Botón para bajar el molde completo y su SQL a disco cuando el
+  /// `.mld` local no existe (solo usa el file_id guardado en el índice).
+  Widget _botonBajarMoldeLocal() {
+    final info = _infoAbierta;
+    if (info == null || info.ruta.startsWith('hf://')) {
+      return const SizedBox.shrink();
+    }
+    return FutureBuilder<bool>(
+      future: File(info.ruta).exists(),
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done ||
+            snap.data == true) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: FilledButton.tonalIcon(
+            onPressed: () async {
+              try {
+                await _telegramBajarTodoLocal(nombre: info.nombre);
+                if (mounted) setState(() {});
+              } catch (e) {
+                _add('✗ bajar molde local: $e');
+              }
+            },
+            icon: const Icon(Icons.cloud_download_rounded, size: 16),
+            label: const Text('Descargar molde a local',
+                style: TextStyle(fontSize: 11)),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _barraBoton(int indice, IconData icono, String texto) {
+    final activo = _tabs.index == indice;
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => _tabs.animateTo(indice),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icono,
+                  size: 20,
+                  color: activo ? Paleta.acento(context) : Paleta.suave(context)),
+              const SizedBox(height: 2),
+              Text(texto,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight:
+                        activo ? FontWeight.w600 : FontWeight.w500,
+                    color: activo ? Paleta.acento(context) : Paleta.suave(context),
+                  )),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _tabCuadricula(List<FichaArchivo> archivos) {
     if (_infoAbierta == null) {
       // Grid y lista también muestran los moldes como carpetas.
@@ -853,6 +945,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
           const SizedBox(height: 6),
           _campoBusquedaTags(),
           const SizedBox(height: 6),
+          _botonBajarMoldeLocal(),
           migasRuta(
             molde: _infoAbierta!.nombre,
             ruta: _rutaExp,
@@ -927,6 +1020,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                   ),
                 ]),
                 const SizedBox(height: 6),
+                _botonBajarMoldeLocal(),
                 _campoBusquedaTags(),
               ],
             ),
@@ -1078,6 +1172,11 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                         _telegramBotOcupado ? null : _telegramBotSubirMolde,
                     icon: const Icon(Icons.send_rounded, size: 18),
                     label: const Text('Subir a Telegram'),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: _hfOcupado ? null : _kaggleSubirMolde,
+                    icon: const Icon(Icons.science_outlined, size: 18),
+                    label: const Text('Subir a Kaggle'),
                   ),
                   FilledButton.tonalIcon(
                     onPressed: _telegramBotOcupado

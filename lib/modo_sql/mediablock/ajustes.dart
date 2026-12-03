@@ -45,6 +45,12 @@ extension AjustesMbExt on _MediaBlockScreenState {
             : ModoCache.sql;
       }
     } catch (_) {}
+    TgParteCache.instance.limitePartes = Settings.instance.tgPartesCacheMax;
+    try {
+      final k = await Indice.credencialesKaggle(await _passIndice());
+      _kaggleUserCtrl.text = k.username;
+      _kaggleKeyCtrl.text = k.key;
+    } catch (_) {}
     // Trozos con tope de memoria libre (no prometer lo que no hay).
     final topeKb = _memLibreMb * 1024;
     if (_limiteTrozosKb > topeKb) _limiteTrozosKb = topeKb;

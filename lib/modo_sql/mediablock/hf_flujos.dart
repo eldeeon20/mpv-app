@@ -180,6 +180,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
         token: destino.cuenta.token,
         chatId: destino.chatId,
         threadId: destino.threadId,
+        topicTexto: destino.topicTexto,
       );
       await _refrescarMoldes();
     } catch (e) {
@@ -486,6 +487,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
             token: destino.cuenta.token,
             chatId: destino.chatId,
             threadId: destino.threadId,
+            topicTexto: destino.topicTexto,
           );
           exitos++;
           subidos.add(nombre);
@@ -516,6 +518,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
     required String token,
     required String chatId,
     int? threadId,
+    String topicTexto = '',
   }) async {
     final ent = await Indice.entrada(pass: passIndice, nombre: nombre);
     if (ent == null) throw StateError('"$nombre" no está en indice.db');
@@ -569,37 +572,40 @@ extension HfFlujosExt on _MediaBlockScreenState {
       }
     }
 
-    var thread = threadId;
+    final topic = topicTexto.trim();
+    final topicNumerico = int.tryParse(topic);
+    var thread = threadId ?? topicNumerico;
+    final nombreTopic =
+        topic.isNotEmpty && topicNumerico == null ? topic : 'MediaBlock $nombre';
+
     late final TelegramMldManifest manifest;
-    try {
-      manifest = await _telegramBot.subirMolde(
-        token: token,
-        chatId: chatId,
-        ruta: rutaMld,
-        prefijo: hashRemoto,
-        messageThreadId: thread,
-        progreso: progreso,
-      );
-    } catch (e) {
-      if (thread == null) rethrow;
-      // El topic puede no existir: se crea y se reintenta una vez.
-      try {
-        thread = await _telegramBot.crearTopic(
-          token: token,
-          chatId: chatId,
-          nombre: 'MediaBlock $nombre',
-        );
-        _add('· topic $thread creado en "$nombre"');
-        manifest = await _telegramBot.subirMolde(
+    Future<TelegramMldManifest> subir(int? hilo) => _telegramBot.subirMolde(
           token: token,
           chatId: chatId,
           ruta: rutaMld,
           prefijo: hashRemoto,
-          messageThreadId: thread,
+          messageThreadId: hilo,
           progreso: progreso,
         );
+
+    try {
+      manifest = await subir(thread);
+    } catch (e) {
+      if (topic.isEmpty && thread == null) rethrow;
+      // El topic puede no existir: se crea con el nombre pedido y reintenta.
+      try {
+        thread = await _telegramBot.crearTopic(
+          token: token,
+          chatId: chatId,
+          nombre: nombreTopic,
+        );
+        _add('· topic "$nombreTopic" creado ($thread)');
+        manifest = await subir(thread);
       } catch (e2) {
-        throw StateError('Telegram topic falló: $e2 (primer error: $e)');
+        // Si no se pudo crear ni usar: avisa y sube al general.
+        _add('⚠ topic "$nombreTopic" falló: $e2; se sube al general');
+        thread = null;
+        manifest = await subir(null);
       }
     }
     final subidaSql = await _telegramBot.subirArchivo(
@@ -840,6 +846,176 @@ extension HfFlujosExt on _MediaBlockScreenState {
       );
     } finally {
       await tempDir.delete(recursive: true);
+    }
+  }
+
+  /// Baja el molde completo (todas las partes del .mld) y su SQL
+  /// cifrada desde Telegram, y los deja en disco como copia local.
+  Future<void> _telegramBajarTodoLocal({required String nombre}) async {
+    final pi = await _passIndice();
+    final ent = await Indice.entrada(pass: pi, nombre: nombre);
+    if (ent == null) throw StateError('"$nombre" no está en indice.db');
+    var claveSql = _passSqlPorMolde[nombre] ?? '${ent['pass_sql'] ?? ''}';
+    if (claveSql.isEmpty) {
+      throw StateError('falta la clave SQL de "$nombre" en indice.db');
+    }
+    final teleMeta = await Indice.manifiestoTelegram(pass: pi, nombre: nombre);
+    if (teleMeta == null || '${teleMeta['modo'] ?? ''}' != 'bot') {
+      throw StateError('"$nombre" no tiene copia en Telegram');
+    }
+    final accountId = '${teleMeta['account_id'] ?? ''}';
+    final account = accountId.isEmpty
+        ? null
+        : await Indice.cuentaNube(pass: pi, id: accountId);
+    final config = account == null
+        ? await Indice.botTelegram(pi)
+        : (token: account.token, chatId: account.destino);
+    if (config.token.isEmpty) {
+      throw StateError('falta token del Bot API en index.db');
+    }
+    final fileId = '${teleMeta['manifest_file_id'] ?? ''}';
+    if (fileId.isEmpty) {
+      throw StateError('index.db no tiene file_id del hash.db');
+    }
+    final manifest = await _telegramLeerManifiesto(
+      nombre: nombre,
+      clave: claveSql,
+      token: config.token,
+      fileId: fileId,
+    );
+
+    final mld = await MediaBase.archivoMolde(nombre);
+    await mld.parent.create(recursive: true);
+    final temporalMld = File('${mld.path}.bajando');
+    final sink = temporalMld.openWrite();
+    var bytes = 0;
+    try {
+      final partes = [...manifest.parts]
+        ..sort((a, b) => a.offset.compareTo(b.offset));
+      for (final p in partes) {
+        final tmp = File(
+            '${Directory.systemTemp.path}/tg_local_${p.offset}_'
+            '${DateTime.now().microsecondsSinceEpoch}.part');
+        try {
+          await _telegramBot.descargarArchivo(
+            token: config.token,
+            fileId: p.fileId,
+            destination: tmp,
+          );
+          final datos = await tmp.readAsBytes();
+          if (datos.length != p.length) {
+            throw StateError('parte incompleta (${datos.length}/${p.length})');
+          }
+          sink.add(datos);
+          bytes += datos.length;
+          _add('· bajando "$nombre": $bytes/${manifest.size} bytes');
+        } finally {
+          if (await tmp.exists()) await tmp.delete();
+        }
+      }
+    } finally {
+      await sink.close();
+    }
+    if (bytes != manifest.size) {
+      await temporalMld.delete();
+      throw StateError('molde incompleto ($bytes/${manifest.size})');
+    }
+    if (await mld.exists()) {
+      await mld.copy('${mld.path}.bak_${DateTime.now().millisecondsSinceEpoch}');
+      await mld.delete();
+    }
+    await temporalMld.rename(mld.path);
+
+    final sqlId = manifest.sql?.fileId ?? '${teleMeta['sql_file_id'] ?? ''}';
+    if (sqlId.isEmpty) {
+      throw StateError('hash.db no trae la referencia a la SQL');
+    }
+    final sqlDest = await CreateMoldeSql.rutaDbPropia(nombre);
+    await File(sqlDest).parent.create(recursive: true);
+    final sqlTmp = File('${sqlDest}.bajando');
+    await _telegramBot.descargarArchivo(
+      token: config.token,
+      fileId: sqlId,
+      destination: sqlTmp,
+    );
+    if (await File(sqlDest).exists()) {
+      await File(sqlDest)
+          .copy('$sqlDest.bak_${DateTime.now().millisecondsSinceEpoch}');
+      await File(sqlDest).delete();
+    }
+    await sqlTmp.rename(sqlDest);
+
+    await Indice.actualizarRutas(
+      pass: pi,
+      nombre: nombre,
+      dbRuta: sqlDest,
+      mldRuta: mld.path,
+    );
+    _add('✓ "$nombre" descargado a local (.mld + SQL cifrada)');
+  }
+
+  /// Sube el `.mld` de un molde a Kaggle como dataset privado.
+  /// El nombre remoto se deriva del molde; si el dataset ya existe
+  /// se crea una versión nueva, si no se crea el dataset.
+  Future<void> _kaggleSubirMolde() async {
+    final nombres = _selSubir.isNotEmpty
+        ? _selSubir.toList()..sort()
+        : (_infoAbierta == null ? <String>[] : [_infoAbierta!.nombre]);
+    if (nombres.isEmpty) {
+      _add('· abrí un molde o seleccioná varios para subir a Kaggle');
+      return;
+    }
+    if (_hfOcupado) return;
+    setState(() => _hfOcupado = true);
+    try {
+      final cred = await Indice.credencialesKaggle(await _passIndice());
+      if (cred.username.isEmpty || cred.key.isEmpty) {
+        throw StateError('guardá username y key de Kaggle en Ajustes');
+      }
+      for (final nombre in nombres) {
+        try {
+          final archivo = await MediaBase.archivoMolde(nombre);
+          if (!await archivo.exists()) {
+            throw StateError('no hay .mld local de "$nombre"');
+          }
+          final slugBase = nombre
+              .toLowerCase()
+              .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+              .replaceAll(RegExp(r'^-|-$'), '');
+          final slug = slugBase.length >= 6
+              ? slugBase
+              : 'mpv-${slugBase.isEmpty ? 'molde' : slugBase}';
+          final token = await _kaggle.subirArchivo(
+            user: cred.username,
+            key: cred.key,
+            nombreRemoto: '$nombre.mld',
+            archivo: archivo,
+          );
+          try {
+            await _kaggle.crearVersion(
+              user: cred.username,
+              key: cred.key,
+              slug: slug,
+              token: token,
+              notas: 'molde $nombre',
+            );
+            _add('✓ Kaggle "$nombre": nueva versión en $slug');
+          } catch (_) {
+            await _kaggle.crearDataset(
+              user: cred.username,
+              key: cred.key,
+              titulo: nombre,
+              slug: slug,
+              token: token,
+            );
+            _add('✓ Kaggle "$nombre": dataset nuevo $slug');
+          }
+        } catch (e) {
+          _add('✗ Kaggle "$nombre": $e');
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _hfOcupado = false);
     }
   }
 

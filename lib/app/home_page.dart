@@ -96,7 +96,12 @@ class _HomePageState extends State<HomePage> {
         child: SafeArea(
           child: Column(
             children: [
-              const _DriveHeader(),
+              _DriveHeader(
+                onCrear: () {
+                  _navigationRequest.value = -1;
+                  _navigationRequest.value = 2;
+                },
+              ),
               Expanded(
                 child: MediaBlockScreen(
                   navigationRequest: _navigationRequest,
@@ -111,7 +116,8 @@ class _HomePageState extends State<HomePage> {
 }
 
 class _DriveHeader extends StatelessWidget {
-  const _DriveHeader();
+  final VoidCallback onCrear;
+  const _DriveHeader({required this.onCrear});
 
   @override
   Widget build(BuildContext context) {
@@ -155,6 +161,11 @@ class _DriveHeader extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+          IconButton(
+            tooltip: 'Crear molde',
+            onPressed: onCrear,
+            icon: const Icon(Icons.add_circle_outline_rounded),
           ),
         ],
       ),

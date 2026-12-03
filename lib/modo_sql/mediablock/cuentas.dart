@@ -250,7 +250,7 @@ extension CuentasExt on _MediaBlockScreenState {
 
   /// Elegir bot + destino: grupo (vacío = Guardados de esa cuenta) y
   /// topic (vacío = general del grupo).
-  Future<({CuentaNube cuenta, String chatId, int? threadId})?>
+  Future<({CuentaNube cuenta, String chatId, int? threadId, String topicTexto})?>
       _elegirDestinoTelegram({required List<String> nombres}) async {
     await _refrescarCuentasNube();
     if (!mounted) return null;
@@ -274,7 +274,7 @@ extension CuentasExt on _MediaBlockScreenState {
       }
     }
     final sel = await showDialog<
-        ({CuentaNube cuenta, String chatId, int? threadId})>(
+        ({CuentaNube cuenta, String chatId, int? threadId, String topicTexto})>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Subir por Telegram Bot',
@@ -309,15 +309,15 @@ extension CuentasExt on _MediaBlockScreenState {
                           cuenta: a,
                           chatId: chat,
                           threadId: topic,
+                          topicTexto: topicCtrl.text.trim(),
                         ));
                       },
                     ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: topicCtrl,
-                  keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
-                    labelText: 'ID topic (vacío = general del grupo)',
+                    labelText: 'ID o nombre del topic (vacío = general)',
                     border: OutlineInputBorder(),
                   ),
                 ),
