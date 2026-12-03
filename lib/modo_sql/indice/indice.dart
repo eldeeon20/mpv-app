@@ -116,7 +116,7 @@ class Indice {
         'nombre TEXT PRIMARY KEY, modo TEXT NOT NULL, chat_id TEXT, '
         'manifest_file_id TEXT, manifest_message_id INTEGER, '
         'mld_size INTEGER, sql_file_id TEXT, sql_message_id INTEGER, '
-        'sql_size INTEGER, updated_at INTEGER);');
+        'sql_size INTEGER, updated_at INTEGER, message_thread_id INTEGER);');
     final telegramCols = {
       for (final row in db.select('PRAGMA table_info(indice_telegram);'))
         '${row['name']}': true,
@@ -126,6 +126,7 @@ class Indice {
       'sql_file_id': 'TEXT',
       'sql_message_id': 'INTEGER',
       'sql_size': 'INTEGER',
+      'message_thread_id': 'INTEGER',
     }.entries) {
       if (!telegramCols.containsKey(col.key)) {
         db.execute(
@@ -142,8 +143,17 @@ class Indice {
         'repo TEXT, token TEXT, chat_id TEXT, '
         'manifest_file_id TEXT, manifest_message_id INTEGER, '
         'mld_size INTEGER, sql_file_id TEXT, sql_message_id INTEGER, '
-        'sql_size INTEGER, updated_at INTEGER, '
+        'sql_size INTEGER, updated_at INTEGER, message_thread_id INTEGER, '
         'PRIMARY KEY(nombre, provider, account_id));');
+    final destinoCols = {
+      for (final row in db.select('PRAGMA table_info(indice_destinos);'))
+        '${row['name']}': true,
+    };
+    if (!destinoCols.containsKey('message_thread_id')) {
+      db.execute(
+        'ALTER TABLE indice_destinos ADD COLUMN message_thread_id INTEGER;',
+      );
+    }
     // Migración única: lo que ya había (1 HF + 1 Telegram por molde)
     // pasa a ser el destino prioridad 0. No se pierde nada.
     final yaMigrado = db.select(
@@ -172,13 +182,13 @@ class Indice {
       for (final r in db.select(
           'SELECT nombre, account_id, chat_id, manifest_file_id, '
           'manifest_message_id, mld_size, sql_file_id, sql_message_id, '
-          'sql_size FROM indice_telegram;')) {
+          'sql_size, message_thread_id FROM indice_telegram;')) {
         db.execute(
           'INSERT OR IGNORE INTO indice_destinos'
           '(nombre, provider, account_id, prioridad, chat_id, '
           'manifest_file_id, manifest_message_id, mld_size, sql_file_id, '
-          'sql_message_id, sql_size, updated_at) '
-          'VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?);',
+          'sql_message_id, sql_size, updated_at, message_thread_id) '
+          'VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
           [
             r['nombre'],
             'telegram_bot',
@@ -191,6 +201,7 @@ class Indice {
             (r['sql_message_id'] as int?) ?? 0,
             (r['sql_size'] as int?) ?? 0,
             DateTime.now().millisecondsSinceEpoch,
+            r['message_thread_id'],
           ],
         );
       }
@@ -658,7 +669,7 @@ class Indice {
       final rows = caja.db.select(
         'SELECT nombre, provider, account_id, prioridad, repo, token, '
         'chat_id, manifest_file_id, manifest_message_id, mld_size, '
-        'sql_file_id, sql_message_id, sql_size, updated_at '
+        'sql_file_id, sql_message_id, sql_size, updated_at, message_thread_id '
         'FROM indice_destinos WHERE nombre = ?'
         "${provider == null ? '' : ' AND provider = ?'} "
         'ORDER BY prioridad ASC, updated_at ASC;',
@@ -680,6 +691,7 @@ class Indice {
             'sql_file_id': '${r['sql_file_id'] ?? ''}',
             'sql_message_id': (r['sql_message_id'] as int?) ?? 0,
             'sql_size': (r['sql_size'] as int?) ?? 0,
+            'message_thread_id': (r['message_thread_id'] as int?),
             'updated_at': (r['updated_at'] as int?) ?? 0,
           },
       ];
@@ -705,6 +717,7 @@ class Indice {
     String sqlFileId = '',
     int sqlMessageId = 0,
     int sqlSize = 0,
+    int? messageThreadId,
   }) async {
     final caja = await _caja(pass);
     try {
@@ -730,8 +743,8 @@ class Indice {
         'INSERT OR REPLACE INTO indice_destinos'
         '(nombre, provider, account_id, prioridad, repo, token, chat_id, '
         'manifest_file_id, manifest_message_id, mld_size, sql_file_id, '
-        'sql_message_id, sql_size, updated_at) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
+        'sql_message_id, sql_size, updated_at, message_thread_id) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
         [
           nombre,
           provider,
@@ -747,6 +760,7 @@ class Indice {
           sqlMessageId,
           sqlSize,
           DateTime.now().millisecondsSinceEpoch,
+          messageThreadId,
         ],
       );
     } finally {
@@ -1004,32 +1018,22 @@ class Indice {
     String accountId = '',
     required String chatId,
     required String fileId,
-    required int messageId,
-    required int size,
-    required String sqlFileId,
-    required int sqlMessageId,
-    required int sqlSize,
+    int? messageThreadId,
   }) async {
+    await guardarDestino(
+      pass: pass,
+      nombre: nombre,
+      provider: 'telegram_bot',
+      accountId: accountId,
+      chatId: chatId,
+      manifestFileId: fileId,
+      messageThreadId: messageThreadId,
+    );
     final caja = await _caja(pass);
     try {
       caja.db.execute(
-        'INSERT OR REPLACE INTO indice_telegram('
-        'nombre, modo, account_id, chat_id, manifest_file_id, manifest_message_id, '
-        'mld_size, sql_file_id, sql_message_id, sql_size, updated_at) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
-        [
-          nombre,
-          'bot',
-          accountId,
-          chatId,
-          fileId,
-          messageId,
-          size,
-          sqlFileId,
-          sqlMessageId,
-          sqlSize,
-          DateTime.now().millisecondsSinceEpoch,
-        ],
+        'DELETE FROM indice_telegram WHERE nombre = ?;',
+        [nombre],
       );
     } finally {
       caja.cerrar();
@@ -1045,7 +1049,8 @@ class Indice {
       // Prioridad 0 = de esa cuenta se baja primero.
       final destinos = caja.db.select(
         'SELECT account_id, chat_id, manifest_file_id, manifest_message_id, '
-        'mld_size, sql_file_id, sql_message_id, sql_size, updated_at '
+        'mld_size, sql_file_id, sql_message_id, sql_size, updated_at, '
+        'message_thread_id '
         'FROM indice_destinos WHERE nombre = ? AND provider = ? '
         'ORDER BY prioridad ASC, updated_at ASC LIMIT 1;',
         [nombre, 'telegram_bot'],
@@ -1062,12 +1067,14 @@ class Indice {
           'sql_file_id': '${row['sql_file_id'] ?? ''}',
           'sql_message_id': (row['sql_message_id'] as int?) ?? 0,
           'sql_size': (row['sql_size'] as int?) ?? 0,
+          'message_thread_id': row['message_thread_id'] as int?,
           'updated_at': (row['updated_at'] as int?) ?? 0,
         };
       }
       final rows = caja.db.select(
         'SELECT modo, account_id, chat_id, manifest_file_id, manifest_message_id, '
-        'mld_size, sql_file_id, sql_message_id, sql_size, updated_at '
+        'mld_size, sql_file_id, sql_message_id, sql_size, updated_at, '
+        'message_thread_id '
         'FROM indice_telegram WHERE nombre = ?;',
         [nombre],
       );
@@ -1083,6 +1090,7 @@ class Indice {
         'sql_file_id': '${row['sql_file_id'] ?? ''}',
         'sql_message_id': (row['sql_message_id'] as int?) ?? 0,
         'sql_size': (row['sql_size'] as int?) ?? 0,
+        'message_thread_id': row['message_thread_id'] as int?,
         'updated_at': (row['updated_at'] as int?) ?? 0,
       };
     } finally {
@@ -1094,8 +1102,9 @@ class Indice {
     final caja = await _caja(pass);
     try {
       final rows = caja.db.select(
-        'SELECT nombre FROM indice_telegram WHERE modo = ?;',
-        ['bot'],
+        'SELECT nombre FROM indice_destinos WHERE provider = ? '
+        'UNION SELECT nombre FROM indice_telegram WHERE modo = ?;',
+        ['telegram_bot', 'bot'],
       );
       return {
         for (final row in rows)

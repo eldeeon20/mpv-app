@@ -554,6 +554,8 @@ extension HfFlujosExt on _MediaBlockScreenState {
     } finally {
       cajaSql.cerrar();
     }
+    final hashMld = await HuggingFace.sha256Archivo(rutaMld);
+    final hashSql = await HuggingFace.sha256Archivo(rutaSql);
 
     _add('· subiendo "$hashRemoto.mld" en partes de 19 MB; '
         'el archivo ya está cifrado');
@@ -599,10 +601,32 @@ extension HfFlujosExt on _MediaBlockScreenState {
         throw StateError('Telegram topic falló: $e2 (primer error: $e)');
       }
     }
+    final subidaSql = await _telegramBot.subirArchivo(
+      token: token,
+      chatId: chatId,
+      ruta: rutaSql,
+      nombre: '$hashRemoto.sql.db',
+      messageThreadId: thread,
+    );
+    if (subidaSql.size != sqlSize) {
+      throw StateError('Telegram guardó una SQL con tamaño inesperado');
+    }
+    final completo = TelegramMldManifest(
+      size: manifest.size,
+      parts: manifest.parts,
+      sha256: hashMld,
+      sql: TelegramUploadedFile(
+        fileId: subidaSql.fileId,
+        messageId: subidaSql.messageId,
+        size: subidaSql.size,
+        sha256: hashSql,
+      ),
+      messageThreadId: thread,
+    );
     final rutaManifiesto = await TelegramMldManifestStore.crear(
       nombre: nombre,
       clave: claveMolde,
-      manifest: manifest,
+      manifest: completo,
     );
     final subidaManifiesto = await _telegramBot.subirArchivo(
       token: token,
@@ -611,27 +635,16 @@ extension HfFlujosExt on _MediaBlockScreenState {
       nombre: '$hashRemoto.hash.db',
       messageThreadId: thread,
     );
-    final subidaSql = await _telegramBot.subirArchivo(
-      token: token,
-      chatId: chatId,
-      ruta: rutaSql,
-      nombre: '$hashRemoto.sql.db',
-      messageThreadId: thread,
-    );
     await Indice.guardarManifiestoTelegram(
       pass: passIndice,
       nombre: nombre,
       accountId: accountId,
       chatId: chatId,
       fileId: subidaManifiesto.fileId,
-      messageId: subidaManifiesto.messageId,
-      size: manifest.size,
-      sqlFileId: subidaSql.fileId,
-      sqlMessageId: subidaSql.messageId,
-      sqlSize: subidaSql.size,
+      messageThreadId: thread,
     );
-    _add('✓ "$nombre": .mld en ${manifest.parts.length} partes, '
-        'hash.db y SQL cifrada enlazados en indice.db');
+    _add('✓ "$nombre": .mld en ${manifest.parts.length} partes, SQL cifrada '
+        'y hash.db con sus IDs; indice.db guarda solo el puntero al hash.db');
   }
 
   Future<void> _telegramBotRestaurarSeleccion() async {
@@ -697,14 +710,23 @@ extension HfFlujosExt on _MediaBlockScreenState {
     if (claveMolde.isEmpty) {
       throw StateError('falta la clave de "$nombre" guardada en indice.db');
     }
-    final mldSize = (meta?['mld_size'] as int?) ?? 0;
-    if (mldSize <= 0) {
-      throw StateError(
-          'indice.db no tiene el tamaño del respaldo de "$nombre"');
+    final manifestFileId = '${meta?['manifest_file_id'] ?? ''}';
+    if (manifestFileId.isEmpty) {
+      throw StateError('indice.db no tiene el puntero al hash.db de "$nombre"');
     }
-
     final tempDir = await Directory.systemTemp.createTemp('tg_mld_restore_');
     try {
+      final manifest = await _telegramLeerManifiesto(
+        nombre: nombre,
+        clave: claveMolde,
+        token: config.token,
+        fileId: manifestFileId,
+      );
+      final legacyMldSize = (meta?['mld_size'] as int?) ?? 0;
+      if (legacyMldSize > 0 && manifest.size != legacyMldSize) {
+        throw StateError('hash.db no coincide con indice.db');
+      }
+
       final rutaSqlIndice = '${ent['db_ruta'] ?? ''}';
       final sqlDestino = rutaSqlIndice.isNotEmpty
           ? File(rutaSqlIndice)
@@ -717,10 +739,12 @@ extension HfFlujosExt on _MediaBlockScreenState {
           sqlLocal.cerrar();
         }
       } else {
-        final sqlFileId = '${meta?['sql_file_id'] ?? ''}';
+        final sqlFileId = manifest.sql?.fileId.isNotEmpty == true
+            ? manifest.sql!.fileId
+            : '${meta?['sql_file_id'] ?? ''}';
         if (sqlFileId.isEmpty) {
           throw StateError(
-            'indice.db no tiene el file_id de la SQL de "$nombre"',
+            'hash.db no contiene la referencia a la SQL de "$nombre"',
           );
         }
         final sqlTemporal = File(
@@ -731,9 +755,16 @@ extension HfFlujosExt on _MediaBlockScreenState {
           fileId: sqlFileId,
           destination: sqlTemporal,
         );
-        final sqlSize = (meta?['sql_size'] as int?) ?? 0;
+        final sqlSize = manifest.sql?.size ??
+            ((meta?['sql_size'] as int?) ?? 0);
         if (sqlSize > 0 && await sqlTemporal.length() != sqlSize) {
           throw StateError('SQL descargada incompleta para "$nombre"');
+        }
+        final expectedSqlHash = manifest.sql?.sha256 ?? '';
+        if (expectedSqlHash.isNotEmpty &&
+            await HuggingFace.sha256Archivo(sqlTemporal.path) !=
+                expectedSqlHash) {
+          throw StateError('Hash SHA-256 de la SQL incorrecto');
         }
         final sqlRemota = CajaSql();
         try {
@@ -753,26 +784,6 @@ extension HfFlujosExt on _MediaBlockScreenState {
             'el molde');
       }
 
-      final fileId = '${meta?['manifest_file_id'] ?? ''}';
-      if (fileId.isEmpty) {
-        throw StateError('indice.db no tiene el file_id de "$nombre.hash.db"');
-      }
-      final hashDb = File(
-        '${tempDir.path}${Platform.pathSeparator}$nombre.hash.db',
-      );
-      await _telegramBot.descargarArchivo(
-        token: config.token,
-        fileId: fileId,
-        destination: hashDb,
-      );
-      final manifest = await TelegramMldManifestStore.leer(
-        ruta: hashDb.path,
-        clave: claveMolde,
-      );
-      if (manifest.size != mldSize) {
-        throw StateError('hash.db no coincide con indice.db');
-      }
-
       final rutaIndice = '${ent['mld_ruta'] ?? ''}';
       final destino = rutaIndice.isNotEmpty
           ? File(rutaIndice)
@@ -788,6 +799,11 @@ extension HfFlujosExt on _MediaBlockScreenState {
           'ya existe un .mld distinto en ${destino.path}; no se sobrescribió',
         );
       }
+      if (manifest.sha256.isNotEmpty &&
+          await HuggingFace.sha256Archivo(destino.path) != manifest.sha256) {
+        await destino.delete();
+        throw StateError('Hash SHA-256 del molde incorrecto');
+      }
       await Indice.actualizarRutas(
         pass: passIndice,
         nombre: nombre,
@@ -796,6 +812,30 @@ extension HfFlujosExt on _MediaBlockScreenState {
       );
       _add('✓ "$nombre" recuperado desde Telegram (SQL + '
           '${fmtBytes(manifest.size)} de .mld)');
+    } finally {
+      await tempDir.delete(recursive: true);
+    }
+  }
+
+  Future<TelegramMldManifest> _telegramLeerManifiesto({
+    required String nombre,
+    required String clave,
+    required String token,
+    required String fileId,
+  }) async {
+    final tempDir = await Directory.systemTemp.createTemp('tg_manifest_');
+    try {
+      final file =
+          File('${tempDir.path}${Platform.pathSeparator}$nombre.hash.db');
+      await _telegramBot.descargarArchivo(
+        token: token,
+        fileId: fileId,
+        destination: file,
+      );
+      return await TelegramMldManifestStore.leer(
+        ruta: file.path,
+        clave: clave,
+      );
     } finally {
       await tempDir.delete(recursive: true);
     }
@@ -845,6 +885,179 @@ extension HfFlujosExt on _MediaBlockScreenState {
       _add('· dato de autorización enviado a TDLib');
     } catch (e) {
       _add('✗ autorización Telegram: $e');
+    }
+  }
+
+  Future<void> _telegramBotSubirIndice() async {
+    if (_telegramBotOcupado) return;
+    final destino = await _elegirDestinoTelegram(nombres: const []);
+    if (destino == null || !mounted) return;
+    setState(() => _telegramBotOcupado = true);
+    Directory? tempDir;
+    try {
+      tempDir = await Directory.systemTemp.createTemp('tg_index_backup_');
+      final passIndice = await _passIndice();
+      final moldesDir = await MediaBase.carpetaMoldes();
+      final indexFile =
+          File('${moldesDir.path}${Platform.pathSeparator}${Indice.archivo}');
+      if (!await indexFile.exists()) {
+        throw StateError('No existe ${Indice.archivo}');
+      }
+
+      final hash = await HuggingFace.sha256Archivo(indexFile.path);
+      final parts = await _telegramBot.subirMolde(
+        token: destino.cuenta.token,
+        chatId: destino.chatId,
+        ruta: indexFile.path,
+        prefijo: 'index_$hash',
+        messageThreadId: destino.threadId,
+        partExtension: 'idxpart',
+      );
+      final manifest = TelegramMldManifest(
+        size: parts.size,
+        parts: parts.parts,
+        sha256: hash,
+        messageThreadId: destino.threadId,
+      );
+      final manifestFile = await TelegramMldManifestStore.crear(
+        nombre: 'index',
+        clave: passIndice,
+        manifest: manifest,
+        directory: tempDir,
+      );
+      final uploadedManifest = await _telegramBot.subirArchivo(
+        token: destino.cuenta.token,
+        chatId: destino.chatId,
+        ruta: manifestFile.path,
+        nombre: 'index_$hash.hash.db',
+        messageThreadId: destino.threadId,
+      );
+      if (await HuggingFace.sha256Archivo(indexFile.path) != hash) {
+        throw StateError(
+          'index.db cambió durante la subida; el puntero remoto no se guardó',
+        );
+      }
+
+      await AppDb.guardar(
+        'telegram_bot_index_pointer',
+        Uint8List.fromList(utf8.encode(jsonEncode({
+          'version': 1,
+          'account_id': destino.cuenta.id,
+          'chat_id': destino.chatId,
+          'message_thread_id': destino.threadId,
+          'manifest_file_id': uploadedManifest.fileId,
+          'manifest_message_id': uploadedManifest.messageId,
+          'size': parts.size,
+          'sha256': hash,
+        }))),
+      );
+      _add('✓ index.db subido por Telegram Bot en ${parts.parts.length} partes; '
+          'su hash.db guarda los IDs y tamaños');
+    } catch (e) {
+      _add('✗ subir index.db por Telegram Bot: $e');
+    } finally {
+      try {
+        if (tempDir != null) await tempDir.delete(recursive: true);
+      } catch (e) {
+        _add('⚠ limpiar temporal de respaldo de index.db: $e');
+      } finally {
+        if (mounted) setState(() => _telegramBotOcupado = false);
+      }
+    }
+  }
+
+  Future<void> _telegramBotRestaurarIndice() async {
+    if (_telegramBotOcupado) return;
+    setState(() => _telegramBotOcupado = true);
+    Directory? tempDir;
+    try {
+      tempDir = await Directory.systemTemp.createTemp('tg_index_restore_');
+      final stored = await AppDb.leer('telegram_bot_index_pointer');
+      if (stored == null) {
+        throw StateError(
+          'No hay puntero guardado en este dispositivo; subí index.db por '
+          'Telegram Bot primero',
+        );
+      }
+      final decoded = jsonDecode(utf8.decode(stored));
+      if (decoded is! Map<String, dynamic> ||
+          decoded['version'] != 1 ||
+          decoded['account_id'] is! String ||
+          decoded['chat_id'] is! String ||
+          decoded['manifest_file_id'] is! String ||
+          decoded['size'] is! int ||
+          decoded['sha256'] is! String) {
+        throw const FormatException('Puntero de index.db inválido');
+      }
+      final accountId = decoded['account_id'] as String;
+      final account = await Indice.cuentaNube(
+        pass: await _passIndice(),
+        id: accountId,
+      );
+      if (account == null || account.proveedor != 'telegram_bot') {
+        throw StateError(
+          'No está disponible la cuenta Bot API guardada con este índice',
+        );
+      }
+
+      final chatId = decoded['chat_id'] as String;
+      final fileId = decoded['manifest_file_id'] as String;
+      if (chatId.isEmpty || fileId.isEmpty) {
+        throw const FormatException('Falta el chat o el hash.db remoto');
+      }
+      final passIndice = await _passIndice();
+      final hashDb = File(
+        '${tempDir.path}${Platform.pathSeparator}index.hash.db',
+      );
+      await _telegramBot.descargarArchivo(
+        token: account.token,
+        fileId: fileId,
+        destination: hashDb,
+      );
+      final manifest = await TelegramMldManifestStore.leer(
+        ruta: hashDb.path,
+        clave: passIndice,
+      );
+      final expectedSize = decoded['size'] as int;
+      final expectedHash = decoded['sha256'] as String;
+      if (manifest.size != expectedSize || manifest.sha256 != expectedHash) {
+        throw StateError('El hash.db no coincide con el puntero local');
+      }
+      final restored = File(
+        '${tempDir.path}${Platform.pathSeparator}${Indice.archivo}',
+      );
+      await _telegramBot.restaurarMolde(
+        token: account.token,
+        manifest: manifest,
+        destination: restored,
+      );
+      if (await HuggingFace.sha256Archivo(restored.path) != expectedHash) {
+        throw StateError('SHA-256 de index.db incorrecto');
+      }
+
+      final moldesDir = await MediaBase.carpetaMoldes();
+      final target =
+          File('${moldesDir.path}${Platform.pathSeparator}${Indice.archivo}');
+      if (await target.exists()) {
+        await target.copy(
+          '${target.path}.bak_${DateTime.now().millisecondsSinceEpoch}',
+        );
+      }
+      await restored.copy(target.path);
+      await _refrescarMoldes();
+      await _telegramActualizarEstadoIndice();
+      _add('✓ index.db restaurado desde Telegram Bot; copia anterior guardada '
+          'como .bak');
+    } catch (e) {
+      _add('✗ restaurar index.db desde Telegram Bot: $e');
+    } finally {
+      try {
+        if (tempDir != null) await tempDir.delete(recursive: true);
+      } catch (e) {
+        _add('⚠ limpiar temporal de restauración de index.db: $e');
+      } finally {
+        if (mounted) setState(() => _telegramBotOcupado = false);
+      }
     }
   }
 

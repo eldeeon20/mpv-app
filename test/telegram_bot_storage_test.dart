@@ -10,6 +10,15 @@ void main() {
     test('round trips a contiguous manifest', () {
       final manifest = TelegramMldManifest(
         size: 8,
+        sha256: List.filled(64, 'a').join(),
+        sql: const TelegramUploadedFile(
+          fileId: 'sql-file',
+          messageId: 12,
+          size: 19,
+          sha256:
+              'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        ),
+        messageThreadId: 44,
         parts: const [
           TelegramMldPart(
             offset: 0,
@@ -30,6 +39,11 @@ void main() {
 
       expect(decoded.size, 8);
       expect(decoded.parts.map((part) => part.fileId), ['first', 'second']);
+      expect(decoded.sha256, List.filled(64, 'a').join());
+      expect(decoded.sql?.fileId, 'sql-file');
+      expect(decoded.sql?.sha256,
+          'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+      expect(decoded.messageThreadId, 44);
     });
 
     test('rejects gaps and overlaps', () {

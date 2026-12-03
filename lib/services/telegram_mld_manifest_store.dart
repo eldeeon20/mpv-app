@@ -20,7 +20,10 @@ class TelegramMldManifestStore {
     await box.abrirRuta(file.path, clave: clave);
     try {
       box.db.execute(
-        'CREATE TABLE manifest(size INTEGER NOT NULL);'
+        'CREATE TABLE manifest('
+        'size INTEGER NOT NULL, sha256 TEXT NOT NULL DEFAULT \'\', '
+        'sql_file_id TEXT, sql_message_id INTEGER, sql_size INTEGER, '
+        'sql_sha256 TEXT, message_thread_id INTEGER);'
         'CREATE TABLE parts('
         'offset INTEGER PRIMARY KEY, length INTEGER NOT NULL, '
         'message_id INTEGER NOT NULL, file_id TEXT NOT NULL);',
@@ -47,8 +50,20 @@ class TelegramMldManifestStore {
     try {
       box.db.execute('BEGIN;');
       try {
-        box.db
-            .execute('INSERT INTO manifest(size) VALUES (?);', [manifest.size]);
+        box.db.execute(
+          'INSERT INTO manifest('
+          'size, sha256, sql_file_id, sql_message_id, sql_size, sql_sha256, '
+          'message_thread_id) VALUES (?, ?, ?, ?, ?, ?, ?);',
+          [
+            manifest.size,
+            manifest.sha256,
+            manifest.sql?.fileId,
+            manifest.sql?.messageId,
+            manifest.sql?.size,
+            manifest.sql?.sha256,
+            manifest.messageThreadId,
+          ],
+        );
         for (final part in manifest.parts) {
           box.db.execute(
             'INSERT INTO parts(offset, length, message_id, file_id) '
@@ -77,10 +92,15 @@ class TelegramMldManifestStore {
     final box = CajaSql();
     await box.abrirRuta(file.path, clave: clave);
     try {
-      final headers = box.db.select('SELECT size FROM manifest LIMIT 1;');
+      final columns = {
+        for (final row in box.db.select('PRAGMA table_info(manifest);'))
+          '${row['name']}': true,
+      };
+      final headers = box.db.select('SELECT * FROM manifest LIMIT 1;');
       if (headers.isEmpty || headers.first['size'] is! int) {
         throw const FormatException('Manifiesto Telegram sin tamaño');
       }
+      final header = headers.first;
       final rows = box.db.select(
         'SELECT offset, length, message_id, file_id FROM parts ORDER BY offset;',
       );
@@ -94,8 +114,21 @@ class TelegramMldManifestStore {
           ),
       ];
       return TelegramMldManifest(
-        size: headers.first['size'] as int,
+        size: header['size'] as int,
         parts: parts,
+        sha256: columns.containsKey('sha256') ? '${header['sha256'] ?? ''}' : '',
+        sql: columns.containsKey('sql_file_id') &&
+                '${header['sql_file_id'] ?? ''}'.isNotEmpty
+            ? TelegramUploadedFile(
+                fileId: '${header['sql_file_id']}',
+                messageId: (header['sql_message_id'] as int?) ?? 0,
+                size: (header['sql_size'] as int?) ?? 0,
+                sha256: '${header['sql_sha256'] ?? ''}',
+              )
+            : null,
+        messageThreadId: columns.containsKey('message_thread_id')
+            ? header['message_thread_id'] as int?
+            : null,
       );
     } finally {
       box.cerrar();

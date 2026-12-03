@@ -52,12 +52,29 @@ class TelegramMldPart {
 class TelegramMldManifest {
   final int size;
   final List<TelegramMldPart> parts;
+  final String sha256;
+  final TelegramUploadedFile? sql;
+  final int? messageThreadId;
 
-  TelegramMldManifest(
-      {required this.size, required List<TelegramMldPart> parts})
-      : parts = List.unmodifiable(parts) {
+  TelegramMldManifest({
+    required this.size,
+    required List<TelegramMldPart> parts,
+    this.sha256 = '',
+    this.sql,
+    this.messageThreadId,
+  }) : parts = List.unmodifiable(parts) {
     if (size <= 0 || parts.isEmpty) {
       throw const FormatException('Manifiesto Telegram vacío');
+    }
+    if (sha256.isNotEmpty && !RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(sha256)) {
+      throw const FormatException('Hash SHA-256 del manifiesto inválido');
+    }
+    if (sql != null &&
+        (sql.fileId.isEmpty || sql.messageId <= 0 || sql.size <= 0)) {
+      throw const FormatException('Referencia SQL de Telegram inválida');
+    }
+    if (messageThreadId != null && messageThreadId! <= 0) {
+      throw const FormatException('ID de topic Telegram inválido');
     }
     var cursor = 0;
     for (final part in parts) {
@@ -72,9 +89,18 @@ class TelegramMldManifest {
   }
 
   Map<String, Object> toJson() => {
-        'version': 1,
+        'version': 2,
         'size': size,
         'parts': parts.map((part) => part.toJson()).toList(),
+        'sha256': sha256,
+        if (sql != null)
+          'sql': {
+            'file_id': sql!.fileId,
+            'message_id': sql!.messageId,
+            'size': sql!.size,
+            'sha256': sql!.sha256,
+          },
+        if (messageThreadId != null) 'message_thread_id': messageThreadId,
       };
 
   String encode() => jsonEncode(toJson());
@@ -82,7 +108,7 @@ class TelegramMldManifest {
   factory TelegramMldManifest.decode(String value) {
     final decoded = jsonDecode(value);
     if (decoded is! Map<String, dynamic> ||
-        decoded['version'] != 1 ||
+        (decoded['version'] != 1 && decoded['version'] != 2) ||
         decoded['size'] is! int ||
         decoded['parts'] is! List) {
       throw const FormatException('Manifiesto Telegram no reconocido');
@@ -94,7 +120,30 @@ class TelegramMldManifest {
       }
       parts.add(TelegramMldPart.fromJson(item));
     }
-    return TelegramMldManifest(size: decoded['size'] as int, parts: parts);
+    final sqlJson = decoded['sql'];
+    if (sqlJson != null && sqlJson is! Map<String, dynamic>) {
+      throw const FormatException('Referencia SQL del manifiesto inválida');
+    }
+    final sql = sqlJson is Map<String, dynamic>
+        ? TelegramUploadedFile(
+            fileId: '${sqlJson['file_id'] ?? ''}',
+            messageId:
+                sqlJson['message_id'] is int ? sqlJson['message_id'] as int : 0,
+            size: sqlJson['size'] is int ? sqlJson['size'] as int : 0,
+            sha256: '${sqlJson['sha256'] ?? ''}',
+          )
+        : null;
+    final threadId = decoded['message_thread_id'];
+    if (threadId != null && threadId is! int) {
+      throw const FormatException('ID de topic Telegram inválido');
+    }
+    return TelegramMldManifest(
+      size: decoded['size'] as int,
+      parts: parts,
+      sha256: '${decoded['sha256'] ?? ''}',
+      sql: sql,
+      messageThreadId: threadId as int?,
+    );
   }
 }
 
@@ -102,11 +151,13 @@ class TelegramUploadedFile {
   final String fileId;
   final int messageId;
   final int size;
+  final String sha256;
 
   const TelegramUploadedFile({
     required this.fileId,
     required this.messageId,
     required this.size,
+    this.sha256 = '',
   });
 }
 
@@ -185,6 +236,7 @@ class TelegramBotStorage {
     required String ruta,
     required String prefijo,
     int? messageThreadId,
+    String partExtension = 'mldpart',
     void Function(int subidos, int total)? progreso,
   }) async {
     if (chatId.trim().isEmpty) {
@@ -206,7 +258,7 @@ class TelegramBotStorage {
           'document',
           file.openRead(offset, offset + length),
           length,
-          filename: '${prefijo}_${offset ~/ _partBytes}.mldpart',
+          filename: '${prefijo}_${offset ~/ _partBytes}.$partExtension',
         ));
       final response = await _client.send(request).timeout(_timeout);
       final result = await _readResult(response);

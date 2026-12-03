@@ -973,13 +973,25 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
       padding: const EdgeInsets.all(12),
       children: [
         const Text(
-          'index.db global (respaldo opcional; restauración manual)',
+          'index.db global (respaldo manual por HF o Telegram Bot)',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 6),
         Wrap(
           spacing: 8,
           children: [
+            FilledButton.tonalIcon(
+              onPressed:
+                  _telegramBotOcupado ? null : _telegramBotSubirIndice,
+              icon: const Icon(Icons.send_rounded, size: 18),
+              label: const Text('Subir índice a Telegram Bot'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed:
+                  _telegramBotOcupado ? null : _telegramBotRestaurarIndice,
+              icon: const Icon(Icons.restore_rounded, size: 18),
+              label: const Text('Restaurar índice de Telegram Bot'),
+            ),
             FilledButton.tonalIcon(
               onPressed: _hfOcupado ? null : _hfBajarIndice,
               icon: const Icon(Icons.cloud_download_rounded, size: 18),
@@ -988,7 +1000,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
             FilledButton.tonalIcon(
               onPressed: _telegramUser.isReady ? _telegramBajarIndice : null,
               icon: const Icon(Icons.restore_rounded, size: 18),
-              label: const Text('Restaurar índice de Telegram'),
+              label: const Text('Restaurar desde Mensajes guardados (TDLib)'),
             ),
           ],
         ),

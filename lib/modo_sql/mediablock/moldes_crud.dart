@@ -452,35 +452,25 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           if (fileId.isEmpty) {
             throw StateError('index.db no tiene file_id del hash.db');
           }
-          final temporal = await Directory.systemTemp.createTemp('tg_mld_');
-          try {
-            final file = File(
-                '${temporal.path}${Platform.pathSeparator}$nombre.hash.db');
-            await _telegramBot.descargarArchivo(
-              token: legacy.token,
-              fileId: fileId,
-              destination: file,
-            );
-            final manifest = await TelegramMldManifestStore.leer(
-              ruta: file.path,
-              clave: _clave,
-            );
-            final tamanoEsperado = (teleMeta?['mld_size'] as int?) ?? 0;
-            if (manifest.size != tamanoEsperado) {
-              throw StateError('hash.db no coincide con index.db');
-            }
-            CreateMoldeSql.remoto =
-                (molde, absoluto, largo) => _telegramBot.leerRango(
-                      token: legacy.token,
-                      manifest: manifest,
-                      start: absoluto,
-                      length: largo,
-                    );
-            _add('· remoto Telegram Bot API validado; '
-                'hash.db desencriptado en memoria para rangos');
-          } finally {
-            await temporal.delete(recursive: true);
+          final manifest = await _telegramLeerManifiesto(
+            nombre: nombre,
+            clave: _clave,
+            token: legacy.token,
+            fileId: fileId,
+          );
+          final tamanoEsperado = (teleMeta?['mld_size'] as int?) ?? 0;
+          if (tamanoEsperado > 0 && manifest.size != tamanoEsperado) {
+            throw StateError('hash.db no coincide con index.db');
           }
+          CreateMoldeSql.remoto =
+              (molde, absoluto, largo) => _telegramBot.leerRango(
+                    token: legacy.token,
+                    manifest: manifest,
+                    start: absoluto,
+                    length: largo,
+                  );
+          _add('· remoto Telegram Bot API validado; '
+              'hash.db desencriptado en memoria para rangos');
         }
       } catch (e) {
         CreateMoldeSql.remoto = null;

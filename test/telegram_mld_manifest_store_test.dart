@@ -10,6 +10,15 @@ void main() {
     addTearDown(() => directory.delete(recursive: true));
     final source = TelegramMldManifest(
       size: 12,
+      sha256: List.filled(64, 'a').join(),
+      sql: const TelegramUploadedFile(
+        fileId: 'sql-file',
+        messageId: 99,
+        size: 200,
+        sha256:
+            'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      ),
+      messageThreadId: 77,
       parts: const [
         TelegramMldPart(
           offset: 0,
@@ -43,6 +52,13 @@ void main() {
     );
     expect(restored.size, 12);
     expect(restored.parts.map((part) => part.fileId), ['file-one', 'file-two']);
+    expect(restored.sha256, List.filled(64, 'a').join());
+    expect(restored.sql?.fileId, 'sql-file');
+    expect(restored.sql?.messageId, 99);
+    expect(restored.sql?.size, 200);
+    expect(restored.sql?.sha256,
+        'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+    expect(restored.messageThreadId, 77);
     await expectLater(
       TelegramMldManifestStore.leer(ruta: file.path, clave: 'wrong-secret'),
       throwsA(isA<StateError>()),

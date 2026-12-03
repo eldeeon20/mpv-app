@@ -268,15 +268,7 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
           pass: pi,
           nombre: nombre,
         );
-        if ('${teleMeta?['modo'] ?? ''}' == 'bot' &&
-            '${teleMeta?['sql_file_id'] ?? ''}'.isEmpty) {
-          throw StateError(
-            'indice.db no tiene el file_id de la SQL de "$nombre"; '
-            'restaurá el respaldo actualizado del índice.',
-          );
-        }
-        if ('${teleMeta?['modo'] ?? ''}' == 'bot' &&
-            '${teleMeta?['sql_file_id'] ?? ''}'.isNotEmpty) {
+        if ('${teleMeta?['modo'] ?? ''}' == 'bot') {
           final accountId = '${teleMeta?['account_id'] ?? ''}';
           final account = accountId.isEmpty
               ? null
@@ -285,6 +277,27 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
               ? await Indice.botTelegram(pi)
               : (token: account.token, chatId: account.destino);
           await _telegramBot.validarBot(config.token);
+          final manifestFileId = '${teleMeta?['manifest_file_id'] ?? ''}';
+          if (manifestFileId.isEmpty) {
+            throw StateError(
+              'indice.db no tiene el puntero al hash.db de "$nombre"',
+            );
+          }
+          final manifest = await _telegramLeerManifiesto(
+            nombre: nombre,
+            clave: passSql,
+            token: config.token,
+            fileId: manifestFileId,
+          );
+          final legacySqlFileId = '${teleMeta?['sql_file_id'] ?? ''}';
+          final sqlFileId = manifest.sql?.fileId.isNotEmpty == true
+              ? manifest.sql!.fileId
+              : legacySqlFileId;
+          if (sqlFileId.isEmpty) {
+            throw StateError(
+              'hash.db no contiene la referencia a la SQL de "$nombre"',
+            );
+          }
           final tempDir =
               await Directory.systemTemp.createTemp('tg_sql_restore_');
           try {
@@ -292,16 +305,23 @@ extension IndiceMoldesExt on _MediaBlockScreenState {
                 File('${tempDir.path}${Platform.pathSeparator}$nombre.sql.db');
             await _telegramBot.descargarArchivo(
               token: config.token,
-              fileId: '${teleMeta?['sql_file_id']}',
+              fileId: sqlFileId,
               destination: downloaded,
             );
-            final sqlSizeEsperado = (teleMeta?['sql_size'] as int?) ?? 0;
+            final sqlSizeEsperado = manifest.sql?.size ??
+                ((teleMeta?['sql_size'] as int?) ?? 0);
             if (sqlSizeEsperado > 0 &&
                 await downloaded.length() != sqlSizeEsperado) {
               throw StateError(
                 'SQL de Telegram incompleta '
                 '($sqlSizeEsperado bytes esperados)',
               );
+            }
+            final expectedSqlHash = manifest.sql?.sha256 ?? '';
+            if (expectedSqlHash.isNotEmpty &&
+                await HuggingFace.sha256Archivo(downloaded.path) !=
+                    expectedSqlHash) {
+              throw StateError('Hash SHA-256 de la SQL incorrecto');
             }
             final remoteSql = CajaSql();
             await remoteSql.abrirRuta(downloaded.path, clave: passSql);
