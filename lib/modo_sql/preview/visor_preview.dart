@@ -46,6 +46,10 @@ class _VisorPreviewState extends State<VisorPreview> {
   late int _i;
   bool _ampliado = false;
 
+  /// false = decode al tamaño de pantalla (poca RAM); true = resolución
+  /// original (más RAM, solo cuando el usuario lo pide).
+  bool _original = false;
+
   /// Bytes ya cargados por índice (para Guardar sin re-pedir).
   final Map<int, Uint8List> _listos = {};
 
@@ -108,8 +112,8 @@ class _VisorPreviewState extends State<VisorPreview> {
           child: Center(
             child: Image.memory(
               bytes,
-              cacheWidth: ancho,
-              cacheHeight: alto,
+              cacheWidth: _original ? null : ancho,
+              cacheHeight: _original ? null : alto,
               fit: BoxFit.contain,
               gaplessPlayback: true,
             ),
@@ -160,6 +164,13 @@ class _VisorPreviewState extends State<VisorPreview> {
           style: const TextStyle(fontSize: 12),
         ),
         actions: [
+          IconButton(
+            icon: Icon(_original
+                ? Icons.hd_rounded
+                : Icons.hdr_weak_rounded),
+            tooltip: _original ? 'Ver ajustado a pantalla' : 'Ver original',
+            onPressed: () => setState(() => _original = !_original),
+          ),
           IconButton(
             icon: const Icon(Icons.label_outline_rounded),
             tooltip: 'Tags',
