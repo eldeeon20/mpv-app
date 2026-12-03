@@ -637,19 +637,31 @@ class CreateMoldeSql {
           'fila': fila,
         });
         try {
-          final previas = await PreviewMolde.generar(
+          final resultado = await PreviewMolde.generar(
             ruta: f.path,
             formato: _formato(nombreRel),
             captura: captura,
           );
+          final previas = <Uint8List>[
+            if (resultado.collage != null) resultado.collage!,
+            ...resultado.frames,
+          ];
           for (var i = 0; i < previas.length; i++) {
             final bytes = previas[i];
+            final esCollage =
+                resultado.collage != null && i == 0;
+            final indiceFrame =
+                i - (resultado.collage == null ? 0 : 1);
             // La previa también usa su tamaño real como bloque.
             final trozoPrevia =
                 bytes.isNotEmpty && bytes.length < trozoClaro
                     ? bytes.length
                     : trozoClaro;
-            final nombrePrevia = PreviewMolde.entrada(nombreRel, i);
+            final nombrePrevia = esCollage
+                ? PreviewMolde.entradaCollage(nombreRel)
+                : PreviewMolde.entrada(nombreRel, indiceFrame);
+            final formatoPrevia =
+                esCollage ? PreviewMolde.formatoCollageVideo : 'prev';
             final fileIndexPrevia = archivosManifiesto.length;
             final salPreviaHex = esV4 ? nuevoSaltArchivo() : null;
             final salPrevia = salPreviaHex == null
@@ -679,7 +691,7 @@ class CreateMoldeSql {
               'length': bytes.length,
               if (esV4) 'chunkSize': trozoPrevia,
               'sha256': '',
-              'format': 'prev',
+              'format': formatoPrevia,
               'modified': fecha,
               if (!esV4) 'tags': const <String>[],
               if (salPreviaHex != null) 'salt': salPreviaHex,
@@ -689,7 +701,7 @@ class CreateMoldeSql {
               filaPrevia = MediaBase.filaArchivo(
                 molde: nombre,
                 nombre: nombrePrevia,
-                formato: 'prev',
+                formato: formatoPrevia,
                 tamano: bytes.length,
                 inicio: payloadOffsetP,
                 fin: offset,
@@ -1207,6 +1219,16 @@ class CreateMoldeSql {
         caja.cerrar();
       }
     }
+    final collages = fichas
+        .where((ficha) => ficha.formato == PreviewMolde.formatoCollageVideo)
+        .toList(growable: false);
+    if (soloPrimero) {
+      fichas = collages.isNotEmpty ? [collages.first] : fichas.take(1).toList();
+    } else {
+      fichas = fichas
+          .where((ficha) => ficha.formato != PreviewMolde.formatoCollageVideo)
+          .toList();
+    }
     final claveOk = infoOk.cifrado == ShakeXorMolde.marker
         ? null
         : await claveDe(
@@ -1238,7 +1260,7 @@ class CreateMoldeSql {
       } catch (e) {
         primerError ??= e;
       }
-      // Grid de video: 1 solo frame (los 17 solo en el visor).
+      // Grid lee el collage; el visor lee solo los fotogramas.
       if (soloPrimero && fuera.isNotEmpty) break;
     }
     // Todo falló: que el motivo salga (antes volvía [] en silencio y
@@ -1249,8 +1271,7 @@ class CreateMoldeSql {
     return fuera;
   }
 
-  /// UN solo frame (el primero) para el grid de videos.
-  /// El grid jamás pide los 17: esos solo los trae el visor.
+  /// Collage estático para el grid; el visor carga los fotogramas.
   static Future<Uint8List?> previaUno({
     required String claveSql,
     required String molde,

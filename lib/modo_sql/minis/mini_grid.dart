@@ -83,7 +83,7 @@ class MiniGrid extends StatelessWidget {
     return i < 0 ? nombre : nombre.substring(i + 1);
   }
 
-  /// Cuadro estático: fotograma 1 (ahorro en grid).
+  /// Cuadro estático: collage de video o previa fija.
   static Widget _estatica(Uint8List b) {
     return Image.memory(
       b,
@@ -286,15 +286,15 @@ class MiniGrid extends StatelessWidget {
               itemCount: otros.length,
               itemBuilder: (_, i) {
                 final f = otros[i];
-                // Grid de video = 1 frame (RAM o nada: icono al toque,
-                // el frame llega en fondo sin tocar el original).
+                // Grid de video = collage guardado (o icono si falta).
                 final u = previaUno[f.nombre];
                 if (u != null) {
                   return _cuadro(context, f,_estatica(u));
                 }
                 final pv = previas[f.nombre];
                 if (pv != null) {
-                  // Ya están los 17 (los trajo el visor): frame 1.
+                  // Ya están los fotogramas (los trajo el visor): collage
+                  // no disponible para moldes anteriores, muestra el primero.
                   if (pv.isNotEmpty && esVideo(f)) {
                     return _cuadro(context, f,_estatica(pv.first));
                   }

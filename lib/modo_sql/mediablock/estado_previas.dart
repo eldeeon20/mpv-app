@@ -139,7 +139,7 @@ extension EstadoPreviasExt on _MediaBlockScreenState {
     _previas[nombre] = p;
   }
 
-  /// Lee UN frame para el grid (disco primero, SQL después).
+  /// Lee el collage fijo para el grid (disco primero, SQL después).
   /// Los videos JAMÁS tocan el original para mostrarse.
   /// Igual que las previas: 3 intentos y los fallos no se memoizan.
   Future<Uint8List?> _previaUnoDe(FichaArchivo f) {

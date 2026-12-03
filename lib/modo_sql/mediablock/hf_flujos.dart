@@ -954,7 +954,8 @@ extension HfFlujosExt on _MediaBlockScreenState {
         }))),
       );
       _add('✓ index.db subido por Telegram Bot en ${parts.parts.length} partes; '
-          'su hash.db guarda los IDs y tamaños');
+          'su hash.db guarda los IDs y tamaños; file_id del hash.db: '
+          '${uploadedManifest.fileId}');
     } catch (e) {
       _add('✗ subir index.db por Telegram Bot: $e');
     } finally {
@@ -970,43 +971,46 @@ extension HfFlujosExt on _MediaBlockScreenState {
 
   Future<void> _telegramBotRestaurarIndice() async {
     if (_telegramBotOcupado) return;
-    setState(() => _telegramBotOcupado = true);
     Directory? tempDir;
+    var marcandoOcupado = false;
     try {
-      tempDir = await Directory.systemTemp.createTemp('tg_index_restore_');
+      final account = await _elegirCuentaNube('telegram_bot');
+      if (account == null || !mounted) return;
       final stored = await AppDb.leer('telegram_bot_index_pointer');
-      if (stored == null) {
-        throw StateError(
-          'No hay puntero guardado en este dispositivo; subí index.db por '
-          'Telegram Bot primero',
-        );
-      }
-      final decoded = jsonDecode(utf8.decode(stored));
-      if (decoded is! Map<String, dynamic> ||
-          decoded['version'] != 1 ||
-          decoded['account_id'] is! String ||
-          decoded['chat_id'] is! String ||
-          decoded['manifest_file_id'] is! String ||
-          decoded['size'] is! int ||
-          decoded['sha256'] is! String) {
-        throw const FormatException('Puntero de index.db inválido');
-      }
-      final accountId = decoded['account_id'] as String;
-      final account = await Indice.cuentaNube(
-        pass: await _passIndice(),
-        id: accountId,
-      );
-      if (account == null || account.proveedor != 'telegram_bot') {
-        throw StateError(
-          'No está disponible la cuenta Bot API guardada con este índice',
-        );
+      Map<String, dynamic>? pointer;
+      if (stored != null) {
+        final decoded = jsonDecode(utf8.decode(stored));
+        if (decoded is! Map<String, dynamic> ||
+            decoded['version'] != 1 ||
+            decoded['account_id'] is! String ||
+            decoded['chat_id'] is! String ||
+            decoded['manifest_file_id'] is! String ||
+            decoded['size'] is! int ||
+            decoded['sha256'] is! String) {
+          throw const FormatException('Puntero de index.db inválido');
+        }
+        pointer = decoded;
       }
 
-      final chatId = decoded['chat_id'] as String;
-      final fileId = decoded['manifest_file_id'] as String;
-      if (chatId.isEmpty || fileId.isEmpty) {
-        throw const FormatException('Falta el chat o el hash.db remoto');
+      var fileId = '';
+      var expectedSize = 0;
+      var expectedHash = '';
+      if (pointer != null && pointer['account_id'] == account.id) {
+        fileId = pointer['manifest_file_id'] as String;
+        expectedSize = pointer['size'] as int;
+        expectedHash = pointer['sha256'] as String;
+      } else {
+        final manualFileId = await _telegramPedirFileIdIndice(account);
+        if (manualFileId == null || !mounted) return;
+        fileId = manualFileId;
       }
+      if (fileId.isEmpty) {
+        throw const FormatException('Falta el file_id del hash.db remoto');
+      }
+
+      setState(() => _telegramBotOcupado = true);
+      marcandoOcupado = true;
+      tempDir = await Directory.systemTemp.createTemp('tg_index_restore_');
       final passIndice = await _passIndice();
       final hashDb = File(
         '${tempDir.path}${Platform.pathSeparator}index.hash.db',
@@ -1020,9 +1024,8 @@ extension HfFlujosExt on _MediaBlockScreenState {
         ruta: hashDb.path,
         clave: passIndice,
       );
-      final expectedSize = decoded['size'] as int;
-      final expectedHash = decoded['sha256'] as String;
-      if (manifest.size != expectedSize || manifest.sha256 != expectedHash) {
+      if ((expectedSize > 0 && manifest.size != expectedSize) ||
+          (expectedHash.isNotEmpty && manifest.sha256 != expectedHash)) {
         throw StateError('El hash.db no coincide con el puntero local');
       }
       final restored = File(
@@ -1033,7 +1036,10 @@ extension HfFlujosExt on _MediaBlockScreenState {
         manifest: manifest,
         destination: restored,
       );
-      if (await HuggingFace.sha256Archivo(restored.path) != expectedHash) {
+      final restoredHash = await HuggingFace.sha256Archivo(restored.path);
+      final hashToVerify =
+          expectedHash.isEmpty ? manifest.sha256 : expectedHash;
+      if (hashToVerify.isEmpty || restoredHash != hashToVerify) {
         throw StateError('SHA-256 de index.db incorrecto');
       }
 
@@ -1046,6 +1052,18 @@ extension HfFlujosExt on _MediaBlockScreenState {
         );
       }
       await restored.copy(target.path);
+      await AppDb.guardar(
+        'telegram_bot_index_pointer',
+        Uint8List.fromList(utf8.encode(jsonEncode({
+          'version': 1,
+          'account_id': account.id,
+          'chat_id': account.destino,
+          'message_thread_id': manifest.messageThreadId,
+          'manifest_file_id': fileId,
+          'size': manifest.size,
+          'sha256': manifest.sha256,
+        }))),
+      );
       await _refrescarMoldes();
       await _telegramActualizarEstadoIndice();
       _add('✓ index.db restaurado desde Telegram Bot; copia anterior guardada '
@@ -1058,9 +1076,63 @@ extension HfFlujosExt on _MediaBlockScreenState {
       } catch (e) {
         _add('⚠ limpiar temporal de restauración de index.db: $e');
       } finally {
-        if (mounted) setState(() => _telegramBotOcupado = false);
+        if (mounted && marcandoOcupado) {
+          setState(() => _telegramBotOcupado = false);
+        }
       }
     }
+  }
+
+  Future<String?> _telegramPedirFileIdIndice(CuentaNube account) async {
+    final controller = TextEditingController();
+    final fileId = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Localizar respaldo de index.db'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Cuenta: ${account.nombre} (${account.destino})'),
+              const SizedBox(height: 8),
+              const Text(
+                'Este dispositivo no tiene el puntero local. La Bot API no '
+                'puede buscar mensajes antiguos: pegá el file_id del archivo '
+                'index_<hash>.hash.db que aparece al subir el índice. Chat ID '
+                'y topic no sirven para localizar ese archivo.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'file_id del hash.db',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('Continuar'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (fileId != null && fileId.isEmpty) {
+      _add('✗ falta el file_id del hash.db de index.db');
+      return null;
+    }
+    return fileId;
   }
 
   Future<void> _telegramSubirIndice() async {
