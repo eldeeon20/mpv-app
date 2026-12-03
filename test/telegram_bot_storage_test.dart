@@ -97,6 +97,7 @@ void main() {
 
     final bytes = await service.leerRango(
       token: '123:abc',
+      molde: 'test',
       manifest: manifest,
       start: 2,
       length: 4,
