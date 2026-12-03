@@ -34,7 +34,8 @@ void main() {
       formato: 'png',
     );
 
-    expect(previews, hasLength(1));
-    expect(previews.single, isNotEmpty);
+    expect(previews.frames, hasLength(1));
+    expect(previews.frames.single, isNotEmpty);
+    expect(previews.collage, isNull);
   });
 }

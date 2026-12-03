@@ -1,0 +1,35 @@
+name: benchmark-cache-storage
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/benchmark-cache-storage.yml'
+      - 'test/cache_sql_vs_shake_benchmark_test.dart'
+      - 'test/preview_molde_test.dart'
+      - 'lib/modo_sql/db/caja_sql.dart'
+      - 'lib/modo_sql/media_server/shake_xor_molde.dart'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Benchmark cache backends and test preview contract
+        run: >-
+          flutter test --reporter expanded
+          test/cache_sql_vs_shake_benchmark_test.dart
+          test/preview_molde_test.dart
