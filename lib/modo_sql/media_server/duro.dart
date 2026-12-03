@@ -303,7 +303,12 @@ class Duro {
       final firstIndex = rango.paquetes.first.indice;
       stream.seekToChunk(firstIndex, rango.trozo);
     }
-    final fuera = <int>[];
+    final want = rango.hasta - rango.desde;
+    if (want < 0) {
+      throw ArgumentError('mediablock: rango inverso');
+    }
+    final fuera = Uint8List(want);
+    var offsetFuera = 0;
     var expectedIndex =
         rango.paquetes.isEmpty ? 0 : rango.paquetes.first.indice;
     for (final p in rango.paquetes) {
@@ -324,14 +329,18 @@ class Duro {
       final d = (rango.desde - iniTrozo).clamp(0, claro.length);
       var h = (rango.hasta - iniTrozo).clamp(0, claro.length);
       if (h < d) h = d;
-      fuera.addAll(claro.sublist(d, h));
+      final largo = h - d;
+      if (offsetFuera + largo > fuera.length) {
+        throw StateError('mediablock: los bloques exceden el rango pedido');
+      }
+      fuera.setRange(offsetFuera, offsetFuera + largo, claro, d);
+      offsetFuera += largo;
     }
-    final want = rango.hasta - rango.desde;
-    if (fuera.length != want) {
-      throw StateError('mediablock: rango con ${fuera.length} bytes '
+    if (offsetFuera != want) {
+      throw StateError('mediablock: rango con $offsetFuera bytes '
           '(esperaba $want)');
     }
-    return Uint8List.fromList(fuera);
+    return fuera;
   }
 }
 

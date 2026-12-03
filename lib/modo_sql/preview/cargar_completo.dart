@@ -40,13 +40,13 @@ class CargadorCompleto {
           info: info,
           filas: filas,
         );
-        return Uint8List.fromList(datos);
+        return datos;
       } catch (_) {
         return null;
       }
     }();
     _futs[k] = fut;
-    while (_futs.length > 20) {
+    while (_futs.length > 3) {
       _futs.remove(_futs.keys.first);
     }
     return fut;

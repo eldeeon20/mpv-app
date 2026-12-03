@@ -1,4 +1,6 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -49,6 +51,73 @@ class _VisorPreviewState extends State<VisorPreview> {
 
   /// Decodificados AVIF por índice (mostrar; Guardar usa el original).
   final Map<int, Future<Uint8List>> _vis = {};
+
+  /// Dimensiones del encabezado, para limitar la imagen rasterizada al visor.
+  final Map<int, Future<Size>> _dimensiones = {};
+
+  Future<Size> _leerDimensiones(Uint8List bytes) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    try {
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      try {
+        return Size(
+          descriptor.width.toDouble(),
+          descriptor.height.toDouble(),
+        );
+      } finally {
+        descriptor.dispose();
+      }
+    } finally {
+      buffer.dispose();
+    }
+  }
+
+  Widget _imagenLimitada(int indice, Uint8List bytes) {
+    final dimensiones =
+        _dimensiones.putIfAbsent(indice, () => _leerDimensiones(bytes));
+    return FutureBuilder<Size>(
+      future: dimensiones,
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) {
+          if (snapshot.hasError) {
+            return const Center(
+              child: Icon(Icons.broken_image_outlined,
+                  size: 64, color: Colors.redAccent),
+            );
+          }
+          return const Center(
+            child: Icon(Icons.image_outlined, size: 64, color: Colors.grey),
+          );
+        }
+        final size = snapshot.data!;
+        final ladoMaximo = (MediaQuery.sizeOf(context).longestSide *
+                MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(1, 2560)
+            .toInt();
+        final ladoOriginal = math.max(size.width, size.height);
+        final escala = math.min(1.0, ladoMaximo / ladoOriginal);
+        final ancho = math.max(1, (size.width * escala).round()).toInt();
+        final alto = math.max(1, (size.height * escala).round()).toInt();
+        return InteractiveViewer(
+          transformationController: _zoom,
+          panEnabled: _ampliado,
+          scaleEnabled: true,
+          minScale: 1,
+          maxScale: 6,
+          child: Center(
+            child: Image.memory(
+              bytes,
+              cacheWidth: ancho,
+              cacheHeight: alto,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   @override
   void initState() {
@@ -121,7 +190,12 @@ class _VisorPreviewState extends State<VisorPreview> {
         onPageChanged: (n) {
           // Página nueva = zoom reiniciado (el swipe manda).
           _zoom.value = Matrix4.identity();
-          setState(() => _i = n);
+          setState(() {
+            _i = n;
+            _listos.removeWhere((index, _) => (index - n).abs() > 1);
+            _vis.removeWhere((index, _) => (index - n).abs() > 1);
+            _dimensiones.removeWhere((index, _) => (index - n).abs() > 1);
+          });
         },
         itemBuilder: (_, n) {
           final a = widget.imagenes[n];
@@ -157,34 +231,10 @@ class _VisorPreviewState extends State<VisorPreview> {
                                 size: 64, color: Colors.grey),
                           );
                         }
-                        return InteractiveViewer(
-                          transformationController: _zoom,
-                          // Sin ampliar el pan va al PageView (deslizar cambia).
-                          panEnabled: _ampliado,
-                          scaleEnabled: true,
-                          minScale: 1,
-                          maxScale: 6,
-                          child: Center(
-                            child: Image.memory(vb,
-                                fit: BoxFit.contain,
-                                gaplessPlayback: true),
-                          ),
-                        );
+                        return _imagenLimitada(n, vb);
                       },
                     )
-                  : InteractiveViewer(
-                      transformationController: _zoom,
-                      // Sin ampliar el pan va al PageView (deslizar cambia).
-                      panEnabled: _ampliado,
-                      scaleEnabled: true,
-                      minScale: 1,
-                      maxScale: 6,
-                      child: Center(
-                        child: Image.memory(b,
-                            fit: BoxFit.contain,
-                            gaplessPlayback: true),
-                      ),
-                    );
+                  : _imagenLimitada(n, b);
               return vista;
             },
           );
