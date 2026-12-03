@@ -69,8 +69,11 @@ class TelegramMldManifest {
     if (sha256.isNotEmpty && !RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(sha256)) {
       throw const FormatException('Hash SHA-256 del manifiesto inválido');
     }
-    if (sql != null &&
-        (sql.fileId.isEmpty || sql.messageId <= 0 || sql.size <= 0)) {
+    final sqlFile = sql;
+    if (sqlFile != null &&
+        (sqlFile.fileId.isEmpty ||
+            sqlFile.messageId <= 0 ||
+            sqlFile.size <= 0)) {
       throw const FormatException('Referencia SQL de Telegram inválida');
     }
     if (messageThreadId != null && messageThreadId! <= 0) {
@@ -100,7 +103,7 @@ class TelegramMldManifest {
             'size': sql!.size,
             'sha256': sql!.sha256,
           },
-        if (messageThreadId != null) 'message_thread_id': messageThreadId,
+        if (messageThreadId != null) 'message_thread_id': messageThreadId!,
       };
 
   String encode() => jsonEncode(toJson());
