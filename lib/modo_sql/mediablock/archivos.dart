@@ -17,6 +17,7 @@ extension ArchivosMbExt on _MediaBlockScreenState {
       cache: _cache,
       info: _infoAbierta,
       filas: _filas,
+      log: _add,
     );
     if (!mounted) return;
     setState(() => _rangoInfo = texto);

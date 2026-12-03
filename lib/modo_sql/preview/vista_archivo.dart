@@ -21,8 +21,16 @@ Future<void> mostrarVistaArchivo({
   final fmt = f.formato.toLowerCase();
   late final Widget cuerpo;
   if (imgs.contains(fmt)) {
+    // Según la doc oficial de Flutter: Image decodifica a bitmap RGBA.
+    // cacheWidth hace que decode al tamaño de pantalla, no al original.
+    final ancho = (MediaQuery.sizeOf(context).width *
+            MediaQuery.devicePixelRatioOf(context) *
+            2)
+        .round()
+        .clamp(320, 2560);
     cuerpo = Image.memory(
       datos,
+      cacheWidth: ancho,
       errorBuilder: (_, __, ___) =>
           const Text('bytes descifrados pero no es imagen válida'),
     );

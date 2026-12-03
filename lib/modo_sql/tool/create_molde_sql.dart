@@ -1447,6 +1447,20 @@ class CreateMoldeSql {
       throw StateError('mediablock: "$archivo" no está en "$molde"');
     }
     final f = ficha;
+    if (f.inicio < 0 ||
+        f.tamano < 0 ||
+        f.inicio > infoOk.total ||
+        f.tamano > infoOk.total - f.inicio) {
+      throw StateError(
+        'mediablock: el rango de "$archivo" '
+        '[${f.inicio}, ${f.inicio + f.tamano}) excede el molde '
+        '(${infoOk.total} bytes)',
+      );
+    }
+    log?.call(
+      '· rango "$archivo": ${f.tamano} bytes del archivo '
+      '(${infoOk.total} bytes el molde)',
+    );
     Map<String, Object?>? manifestEntry;
     var fileIndex = 0;
     String? salArchivoHex;
@@ -1530,13 +1544,20 @@ class CreateMoldeSql {
     if (faltan.isNotEmpty) {
       final leidos = <Uint8List>[];
       if (server != null) {
-        leidos.addAll(await server.leerVarios([
+        final rangos = [
           for (final i in faltan)
             [
               Duro.offsetDe(f.inicio, i, f.trozo),
               Duro.largoDe(i, f.tamano, f.trozo)
             ]
-        ]));
+        ];
+        for (final rango in rangos) {
+          log?.call(
+            '· leyendo "$archivo" [${rango[0]}, ${rango[0] + rango[1]}) '
+            '(${rango[1]} bytes)',
+          );
+        }
+        leidos.addAll(await server.leerVarios(rangos));
       } else {
         final rem = remoto;
         if (rem == null) {
@@ -1559,6 +1580,10 @@ class CreateMoldeSql {
             i++;
             span += siguiente;
           }
+          log?.call(
+            '· remoto "$archivo" [${iniOff}, ${iniOff + span}) '
+            '($span bytes)',
+          );
           final b = await rem(molde, iniOff, span);
           if (b == null || b.length != span) {
             throw StateError('mediablock: remoto incompleto '

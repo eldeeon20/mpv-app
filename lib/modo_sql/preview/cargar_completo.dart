@@ -21,6 +21,7 @@ class CargadorCompleto {
     TrozoCache? cache,
     MoldeInfo? info,
     List<FichaArchivo>? filas,
+    void Function(String)? log,
   }) {
     final mini = minis[f.nombre];
     if (mini != null) return Future.value(mini);
@@ -39,14 +40,15 @@ class CargadorCompleto {
           cache: cache,
           info: info,
           filas: filas,
+          log: log,
         );
-        return datos;
+        return Uint8List.fromList(datos);
       } catch (_) {
         return null;
       }
     }();
     _futs[k] = fut;
-    while (_futs.length > 3) {
+    while (_futs.length > 20) {
       _futs.remove(_futs.keys.first);
     }
     return fut;
