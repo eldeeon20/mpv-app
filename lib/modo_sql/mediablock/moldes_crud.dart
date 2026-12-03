@@ -202,6 +202,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
     if (!mounted) return;
     setState(() => _cargando = true);
     try {
+      await _ajustesListos;
       final p = await _passIndice();
       if (p.isEmpty) {
         _add('· poné la clave del ÍNDICE para ver el historial');
@@ -220,7 +221,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       }
       // La caché comparte la pass del índice: se desbloquea acá.
       try {
-        await _sesionCache.abrir(p);
+        await _sesionCache.abrir(p, modo: _modoCache);
         _add('· caché desbloqueada (misma pass del índice)');
       } catch (e) {
         _add('✗ caché: $e');

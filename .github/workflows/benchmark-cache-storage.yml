@@ -7,8 +7,10 @@ on:
       - '.github/workflows/benchmark-cache-storage.yml'
       - 'test/cache_sql_vs_shake_benchmark_test.dart'
       - 'test/preview_molde_test.dart'
+      - 'lib/modo_sql/cache/**'
       - 'lib/modo_sql/db/caja_sql.dart'
       - 'lib/modo_sql/media_server/shake_xor_molde.dart'
+      - 'lib/services/shake_argon.dart'
       - 'pubspec.yaml'
       - 'pubspec.lock'
 

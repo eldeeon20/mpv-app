@@ -1,22 +1,19 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pr_app/modo_sql/cache/shake_cache_store.dart';
 import 'package:pr_app/modo_sql/db/caja_sql.dart';
-import 'package:pr_app/modo_sql/media_server/shake_xor_molde.dart';
 
 const _totalBytes = 8 * 1024 * 1024;
 const _chunkCount = 16;
 const _chunkSize = _totalBytes ~/ _chunkCount;
 const _repetitions = 3;
 const _passphrase = 'cache-benchmark-index-pass';
-const _manifestMagic = [0x53, 0x48, 0x43, 0x48];
 
 void main() {
-  test('benchmarks SQL ChaCha20 against SHAKE cache storage', () async {
+  test('benchmarks SQL against the production SHAKE cache backend', () async {
     final directory =
         await Directory.systemTemp.createTemp('cache_storage_benchmark_');
     addTearDown(() => directory.delete(recursive: true));
@@ -29,39 +26,62 @@ void main() {
         ),
     ];
 
-    final indexSalt = Uint8List.fromList(
-      List<int>.generate(ShakeXorMolde.saltLength, (i) => (i * 3) & 0xff),
-    );
-    final keyWatch = Stopwatch()..start();
-    final derivedKey = await Argon2id(
-      parallelism: 1,
-      memory: 128 * 1024,
-      iterations: 2,
-      hashLength: 32,
-    ).deriveKey(
-      secretKey: SecretKey(utf8.encode(_passphrase)),
-      nonce: indexSalt,
-    );
-    keyWatch.stop();
-    final shakeKey = Uint8List.fromList(await derivedKey.extractBytes());
-
     final sqlResult = await _benchmarkSql(
       directory: Directory('${directory.path}/sql'),
       chunks: chunks,
     );
+    final shakeDirectory = Directory('${directory.path}/shake');
+    final openWatch = Stopwatch()..start();
+    var store = await ShakeCacheStore.abrir(
+      directorio: shakeDirectory,
+      passphrase: _passphrase,
+    );
+    openWatch.stop();
     final shakeResult = await _benchmarkShake(
-      directory: Directory('${directory.path}/shake'),
-      key: shakeKey,
+      store: store,
+      directory: shakeDirectory,
       chunks: chunks,
     );
+    await store.cerrar();
+
+    final wrongPassWatch = Stopwatch()..start();
+    await expectLater(
+      ShakeCacheStore.abrir(
+        directorio: shakeDirectory,
+        passphrase: 'incorrect-index-pass',
+      ),
+      throwsA(isA<StateError>()),
+    );
+    wrongPassWatch.stop();
+
+    final reopenWatch = Stopwatch()..start();
+    store = await ShakeCacheStore.abrir(
+      directorio: shakeDirectory,
+      passphrase: _passphrase,
+    );
+    reopenWatch.stop();
+    final persisted = await store.leerTrozos(
+      molde: 'benchmark',
+      archivo: 'payload.bin',
+      indices: List.generate(_chunkCount, (index) => index),
+    );
+    expect(persisted.length, _chunkCount);
+    for (var i = 0; i < chunks.length; i++) {
+      expect(_sameBytes(persisted[i]!, chunks[i]), isTrue);
+    }
+
+    await _testEvictionAndClear(store);
+    await store.cerrar();
 
     print(
       'Cache benchmark: ${_totalBytes ~/ (1024 * 1024)} MiB, '
       '$_chunkCount chunks x ${_chunkSize ~/ 1024} KiB, $_repetitions runs',
     );
     print(
-      'Argon2id index-key derivation (128 MiB, excluded from I/O): '
-      '${_ms(keyWatch.elapsedMicroseconds)} ms',
+      'SHAKE backend open + Argon2id (128 MiB): '
+      '${_ms(openWatch.elapsedMicroseconds)} ms; '
+      'reopen: ${_ms(reopenWatch.elapsedMicroseconds)} ms; '
+      'wrong-pass rejection: ${_ms(wrongPassWatch.elapsedMicroseconds)} ms',
     );
     print('Backend | write median | read median | disk bytes');
     print(
@@ -69,7 +89,7 @@ void main() {
       '${_ms(sqlResult.readUs)} ms | ${sqlResult.diskBytes}',
     );
     print(
-      'SHAKE256-XOR + encrypted metadata | '
+      'SHAKE256-XOR + authenticated records | '
       '${_ms(shakeResult.writeUs)} ms | '
       '${_ms(shakeResult.readUs)} ms | ${shakeResult.diskBytes}',
     );
@@ -167,23 +187,40 @@ Future<_BenchmarkResult> _benchmarkSql({
 }
 
 Future<_BenchmarkResult> _benchmarkShake({
+  required ShakeCacheStore store,
   required Directory directory,
-  required Uint8List key,
   required List<Uint8List> chunks,
 }) async {
-  await directory.create(recursive: true);
   final writeTimes = <int>[];
   final readTimes = <int>[];
   var valid = true;
 
   for (var run = 0; run < _repetitions; run++) {
     final writeWatch = Stopwatch()..start();
-    await _writeShakeCache(directory: directory, key: key, chunks: chunks);
+    await store.guardar(
+      items: [
+        for (var i = 0; i < chunks.length; i++)
+          ShakeCacheItem(
+            tipo: 'trozo',
+            molde: 'benchmark',
+            archivo: 'payload.bin',
+            grupo: 'payload.bin:$i',
+            indice: i,
+            datos: chunks[i],
+          ),
+      ],
+      limiteMoldeBytes: _totalBytes + 1,
+      tiposLimitados: const {'trozo'},
+    );
     writeWatch.stop();
     writeTimes.add(writeWatch.elapsedMicroseconds);
 
     final readWatch = Stopwatch()..start();
-    final decoded = await _readShakeCache(directory: directory, key: key);
+    final decoded = await store.leerTrozos(
+      molde: 'benchmark',
+      archivo: 'payload.bin',
+      indices: List.generate(_chunkCount, (index) => index),
+    );
     readWatch.stop();
     readTimes.add(readWatch.elapsedMicroseconds);
     if (decoded.length != chunks.length) {
@@ -191,7 +228,7 @@ Future<_BenchmarkResult> _benchmarkShake({
       continue;
     }
     for (var i = 0; i < chunks.length; i++) {
-      if (!_sameBytes(decoded[i], chunks[i])) valid = false;
+      if (!_sameBytes(decoded[i]!, chunks[i])) valid = false;
     }
   }
 
@@ -203,139 +240,38 @@ Future<_BenchmarkResult> _benchmarkShake({
   );
 }
 
-Future<void> _writeShakeCache({
-  required Directory directory,
-  required Uint8List key,
-  required List<Uint8List> chunks,
-}) async {
-  final manifestSalt = ShakeXorMolde.nuevaSal();
-  final entries = <Map<String, Object>>[];
-  final dataFile = File('${directory.path}/cache.data');
-  final output = await dataFile.open(mode: FileMode.writeOnly);
-  var offset = 0;
-  try {
-    for (var i = 0; i < chunks.length; i++) {
-      final salt = ShakeXorMolde.nuevaSal();
-      final encrypted = ShakeXorMolde.xorIndexedBlock(
-        key: key,
-        salt: salt,
-        fileIndex: 0,
-        blockIndex: i,
-        input: chunks[i],
-      );
-      await output.writeFrom(encrypted);
-      entries.add({
-        'index': i,
-        'offset': offset,
-        'length': encrypted.length,
-        'salt': _hex(salt),
-        'sha256': await _sha256Hex(chunks[i]),
-      });
-      offset += encrypted.length;
+Future<void> _testEvictionAndClear(ShakeCacheStore store) async {
+  const molde = 'eviction-check';
+  const archivo = 'payload.bin';
+  final tipo = Uint8List.fromList([1, 2, 3, 4]);
+  for (var indice = 0; indice < 2; indice++) {
+    if (indice != 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
     }
-  } finally {
-    await output.close();
+    await store.guardar(
+      items: [
+        ShakeCacheItem(
+          tipo: 'trozo',
+          molde: molde,
+          archivo: archivo,
+          grupo: '$archivo:$indice',
+          indice: indice,
+          datos: tipo,
+        ),
+      ],
+      limiteMoldeBytes: tipo.length,
+      tiposLimitados: const {'trozo'},
+    );
   }
-
-  final manifest = utf8.encode(jsonEncode({
-    'version': 1,
-    'entries': entries,
-  }));
-  final encryptedManifest = ShakeXorMolde.xorManifest(
-    key: key,
-    salt: manifestSalt,
-    input: Uint8List.fromList(manifest),
+  final disponibles = await store.leerTrozos(
+    molde: molde,
+    archivo: archivo,
+    indices: const [0, 1],
   );
-  final header = Uint8List.fromList([
-    ..._manifestMagic,
-    1,
-    ...manifestSalt,
-  ]);
-  await File('${directory.path}/cache.meta').writeAsBytes(
-    [...header, ...encryptedManifest],
-    flush: true,
-  );
+  expect(disponibles.keys.toSet(), {1});
+  await store.limpiar(molde: molde, tipos: const {'trozo'});
+  expect(await store.bytes(molde: molde), 0);
 }
-
-Future<List<Uint8List>> _readShakeCache({
-  required Directory directory,
-  required Uint8List key,
-}) async {
-  final encoded = await File('${directory.path}/cache.meta').readAsBytes();
-  final headerLength = _manifestMagic.length + 1 + ShakeXorMolde.saltLength;
-  if (encoded.length < headerLength ||
-      !_sameBytes(
-        Uint8List.sublistView(encoded, 0, _manifestMagic.length),
-        Uint8List.fromList(_manifestMagic),
-      ) ||
-      encoded[_manifestMagic.length] != 1) {
-    throw const FormatException('SHAKE cache metadata header is invalid');
-  }
-  final saltStart = _manifestMagic.length + 1;
-  final manifestSalt = Uint8List.sublistView(encoded, saltStart, headerLength);
-  final manifestClear = ShakeXorMolde.xorManifest(
-    key: key,
-    salt: manifestSalt,
-    input: Uint8List.sublistView(encoded, headerLength),
-  );
-  final decoded =
-      jsonDecode(utf8.decode(manifestClear)) as Map<String, dynamic>;
-  if (decoded['version'] != 1 || decoded['entries'] is! List) {
-    throw const FormatException('SHAKE cache metadata version is invalid');
-  }
-
-  final dataFile =
-      await File('${directory.path}/cache.data').open(mode: FileMode.read);
-  try {
-    final result = <Uint8List>[];
-    final entries = decoded['entries'] as List;
-    for (final rawEntry in entries) {
-      final entry = rawEntry as Map<String, dynamic>;
-      final index = entry['index'] as int;
-      final offset = entry['offset'] as int;
-      final length = entry['length'] as int;
-      final expectedHash = entry['sha256'] as String;
-      await dataFile.setPosition(offset);
-      final encrypted = await dataFile.read(length);
-      if (encrypted.length != length) {
-        throw const FormatException('SHAKE cache chunk is truncated');
-      }
-      final clear = ShakeXorMolde.xorIndexedBlock(
-        key: key,
-        salt: _fromHex(entry['salt'] as String),
-        fileIndex: 0,
-        blockIndex: index,
-        input: encrypted,
-      );
-      if (await _sha256Hex(clear) != expectedHash) {
-        throw const FormatException('SHAKE cache chunk checksum mismatch');
-      }
-      result.add(clear);
-    }
-    return result;
-  } finally {
-    await dataFile.close();
-  }
-}
-
-Future<String> _sha256Hex(List<int> bytes) async {
-  final digest = await Sha256().hash(bytes);
-  return _hex(Uint8List.fromList(digest.bytes));
-}
-
-Uint8List _fromHex(String value) {
-  if (value.length != ShakeXorMolde.saltLength * 2 ||
-      !RegExp(r'^[0-9a-f]{128}$').hasMatch(value)) {
-    throw const FormatException('SHAKE cache salt is invalid');
-  }
-  return Uint8List.fromList([
-    for (var i = 0; i < value.length; i += 2)
-      int.parse(value.substring(i, i + 2), radix: 16),
-  ]);
-}
-
-String _hex(List<int> bytes) =>
-    bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
 
 bool _sameBytes(List<int> first, List<int> second) {
   if (first.length != second.length) return false;

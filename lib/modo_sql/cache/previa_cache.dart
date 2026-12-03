@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import 'shake_cache_store.dart';
 import 'sesion_cache.dart';
 
 /// Caché de PREVIAS decodificadas (jpeg chicos del .mld, no re-abrir
@@ -67,6 +68,15 @@ class PreviaCache {
 
   /// Todos los frames guardados o null = miss.
   Future<List<Uint8List>?> leerTodos({required String archivo}) async {
+    if (sesion.usaShake) {
+      final blob = await sesion.shakeStore.leer(
+        tipo: 'previa_frames',
+        molde: molde,
+        archivo: archivo,
+        grupo: 'previa:$archivo',
+      );
+      return blob == null ? null : _desempaquetar(blob);
+    }
     final db = sesion.basePrevias;
     final rs = db.select(
       'SELECT rowid AS id, datos FROM "$tabla" '
@@ -92,6 +102,32 @@ class PreviaCache {
     required List<Uint8List> frames,
   }) async {
     if (frames.isEmpty) return;
+    if (sesion.usaShake) {
+      final grupo = 'previa:$archivo';
+      await sesion.shakeStore.guardar(
+        items: [
+          ShakeCacheItem(
+            tipo: 'previa_frames',
+            molde: molde,
+            archivo: archivo,
+            grupo: grupo,
+            datos: _empaquetar(frames),
+          ),
+          ShakeCacheItem(
+            tipo: 'previa_first',
+            molde: molde,
+            archivo: archivo,
+            grupo: grupo,
+            datos: frames.first,
+          ),
+        ],
+        limiteMoldeBytes: limiteBytes,
+        tiposLimitados: const {'previa_frames', 'previa_first'},
+      );
+      await sesion.evictarGlobalSiToca();
+      await sesion.persistir();
+      return;
+    }
     final db = sesion.basePrevias;
     final blob = _empaquetar(frames);
     final ahora = DateTime.now().microsecondsSinceEpoch;
@@ -122,6 +158,24 @@ class PreviaCache {
     required Uint8List frame,
   }) async {
     if (frame.isEmpty) return;
+    if (sesion.usaShake) {
+      await sesion.shakeStore.guardar(
+        items: [
+          ShakeCacheItem(
+            tipo: 'previa_first',
+            molde: molde,
+            archivo: archivo,
+            grupo: 'previa:$archivo',
+            datos: frame,
+          ),
+        ],
+        limiteMoldeBytes: limiteBytes,
+        tiposLimitados: const {'previa_frames', 'previa_first'},
+      );
+      await sesion.evictarGlobalSiToca();
+      await sesion.persistir();
+      return;
+    }
     final db = sesion.basePrevias;
     final ahora = DateTime.now().microsecondsSinceEpoch;
     db.execute(
@@ -163,6 +217,25 @@ class PreviaCache {
   /// UN solo frame (el primero) para el grid de videos.
   /// Lee la misma fila pero desempaqueta solo el primer frame.
   Future<Uint8List?> leerUno({required String archivo}) async {
+    if (sesion.usaShake) {
+      final directo = await sesion.shakeStore.leer(
+        tipo: 'previa_first',
+        molde: molde,
+        archivo: archivo,
+        grupo: 'previa:$archivo',
+      );
+      if (directo != null) return directo.isEmpty ? null : directo;
+      final blob = await sesion.shakeStore.leer(
+        tipo: 'previa_frames',
+        molde: molde,
+        archivo: archivo,
+        grupo: 'previa:$archivo',
+      );
+      final frames = blob == null ? null : _desempaquetar(blob);
+      if (frames == null) return null;
+      await guardarUno(archivo: archivo, frame: frames.first);
+      return frames.first;
+    }
     final db = sesion.basePrevias;
     final rs = db.select(
       'SELECT rowid AS id, primer_frame FROM "$tabla" '
@@ -203,15 +276,37 @@ class PreviaCache {
     }
   }
 
-  Future<int> bytesEnCache() async => _total(sesion.basePrevias);
+  Future<int> bytesEnCache() async {
+    if (sesion.usaShake) {
+      return sesion.shakeStore.bytes(
+        molde: molde,
+        tipos: const {'previa_frames', 'previa_first'},
+      );
+    }
+    return _total(sesion.basePrevias);
+  }
 
   Future<void> limpiarMolde() async {
+    if (sesion.usaShake) {
+      await sesion.shakeStore.limpiar(
+        molde: molde,
+        tipos: const {'previa_frames', 'previa_first'},
+      );
+      return;
+    }
     sesion.basePrevias
         .execute('DELETE FROM "$tabla" WHERE molde = ?;', [molde]);
   }
 
   /// Limpieza estática (borrar/recrear molde).
   static Future<void> limpiarMoldeDe(SesionCache sesion, String molde) async {
+    if (sesion.usaShake) {
+      await sesion.shakeStore.limpiar(
+        molde: molde,
+        tipos: const {'previa_frames', 'previa_first'},
+      );
+      return;
+    }
     try {
       sesion.basePrevias
           .execute('DELETE FROM "$tabla" WHERE molde = ?;', [molde]);
@@ -219,10 +314,21 @@ class PreviaCache {
   }
 
   static Future<void> limpiarTodo(SesionCache sesion) async {
+    if (sesion.usaShake) {
+      await sesion.shakeStore.limpiar(
+        tipos: const {'previa_frames', 'previa_first'},
+      );
+      return;
+    }
     sesion.basePrevias.execute('DELETE FROM "$tabla";');
   }
 
   static Future<int> bytesTotales(SesionCache sesion) async {
+    if (sesion.usaShake) {
+      return sesion.shakeStore.bytes(
+        tipos: const {'previa_frames', 'previa_first'},
+      );
+    }
     final rs = sesion.basePrevias.select(
       'SELECT COALESCE(SUM(tamano), 0) AS t FROM "$tabla";',
     );

@@ -7,9 +7,12 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../db/caja_sql.dart';
 import '../media_server/media_server.dart';
+import 'shake_cache_store.dart';
 
-/// Sesión de cachés: DOS `.db` cifradas con sqlite3mc ChaCha20
-/// (clave = pass del índice, se pide al iniciar, no se guarda):
+enum ModoCache { sql, shake }
+
+/// Sesión de caché, desbloqueada con la pass del índice (no se guarda).
+/// SQL mantiene DOS `.db` cifradas con sqlite3mc ChaCha20:
 ///
 ///   `cache_trozos.db`   bloques pedidos del .mld (no re-pedir)
 ///   `cache_previas.db`  previas decodificadas (no re-abrir)
@@ -20,11 +23,23 @@ class SesionCache {
   static const archivoTrozos = 'cache_trozos.db';
   static const archivoPrevias = 'cache_previas.db';
   static const archivoViejo = 'media_cache.db';
+  static const directorioShake = 'cache_shake';
 
   CajaSql? _trozos;
   CajaSql? _previas;
+  ShakeCacheStore? _shake;
+  ModoCache modo = ModoCache.sql;
 
-  bool get abierta => _trozos != null;
+  bool get abierta => _trozos != null || _shake != null;
+  bool get usaShake => _shake != null;
+
+  ShakeCacheStore get shakeStore {
+    final store = _shake;
+    if (store == null) {
+      throw StateError('caché SHAKE: no está abierta');
+    }
+    return store;
+  }
 
   /// Tope global disco (trozos+previas, todos los moldes). 0 = sin tope.
   /// Lo pone la pantalla desde Ajustes; la evicción es por LRU entre
@@ -49,6 +64,11 @@ class SesionCache {
   /// sesión está cerrada.
   Future<void> evictarGlobal() async {
     final tope = limiteGlobalBytes;
+    final shake = _shake;
+    if (shake != null) {
+      await shake.evictarGlobal(tope);
+      return;
+    }
     final t = _trozos;
     final p = _previas;
     if (tope <= 0 || t == null || p == null) return;
@@ -107,11 +127,22 @@ class SesionCache {
   }
 
   /// Desbloquea con la pass del índice (la pide la app al iniciar).
-  Future<void> abrir(String pass) async {
+  Future<void> abrir(String pass, {ModoCache modo = ModoCache.sql}) async {
     if (pass.isEmpty) {
       throw ArgumentError('caché: sin pass del índice');
     }
     await cerrar();
+    if (modo == ModoCache.shake) {
+      final base = await getApplicationSupportDirectory();
+      _shake = await ShakeCacheStore.abrir(
+        directorio: Directory(
+          '${base.path}${Platform.pathSeparator}$directorioShake',
+        ),
+        passphrase: pass,
+      );
+      this.modo = modo;
+      return;
+    }
     final dir = await getApplicationSupportDirectory();
     await _migrarLegacy(pass, dir);
     final t = CajaSql();
@@ -131,9 +162,13 @@ class SesionCache {
     }
     _trozos = t;
     _previas = p;
+    this.modo = modo;
   }
 
   Database get base {
+    if (usaShake) {
+      throw StateError('caché: el backend activo es SHAKE, no SQL');
+    }
     final c = _trozos;
     if (c == null) {
       throw StateError('caché: bloqueada (abrí el índice primero)');
@@ -142,6 +177,9 @@ class SesionCache {
   }
 
   Database get basePrevias {
+    if (usaShake) {
+      throw StateError('caché: el backend activo es SHAKE, no SQL');
+    }
     final c = _previas;
     if (c == null) {
       throw StateError('caché: bloqueada (abrí el índice primero)');
@@ -149,10 +187,33 @@ class SesionCache {
     return c.db;
   }
 
-  /// Sin-op: sqlite3mc persiste solo en cada escritura.
+  /// Ambos backends persisten de forma atómica en cada mutación.
   Future<void> persistir() async {}
 
+  /// Borra el backend inactivo para que "vaciar caché" abarque ambos modos.
+  Future<void> limpiarBackendInactivo() async {
+    final base = await getApplicationSupportDirectory();
+    if (usaShake) {
+      for (final nombre in [archivoTrozos, archivoPrevias]) {
+        for (final sufijo in ['', '-wal', '-shm']) {
+          final archivo =
+              File('${base.path}${Platform.pathSeparator}$nombre$sufijo');
+          if (await archivo.exists()) await archivo.delete();
+        }
+      }
+      return;
+    }
+
+    final directorio = Directory(
+      '${base.path}${Platform.pathSeparator}$directorioShake',
+    );
+    if (await directorio.exists()) await directorio.delete(recursive: true);
+  }
+
   Future<void> cerrar() async {
+    final shake = _shake;
+    _shake = null;
+    if (shake != null) await shake.cerrar();
     try {
       _trozos?.cerrar();
     } catch (_) {}

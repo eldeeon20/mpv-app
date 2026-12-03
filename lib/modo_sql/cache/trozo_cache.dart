@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import 'shake_cache_store.dart';
 import 'sesion_cache.dart';
 
 /// Caché de trozos EN BRUTO (sin descifrar, sin re-cifrar): lo que da
@@ -19,6 +21,8 @@ class TrozoCache {
 
   int hits = 0;
   int fallos = 0;
+
+  static const _metaPrefix = '__mldx_metadata_range__';
 
   TrozoCache({
     required this.sesion,
@@ -49,6 +53,16 @@ class TrozoCache {
   }) async {
     final fuera = <int, Uint8List>{};
     if (indices.isEmpty) return fuera;
+    if (sesion.usaShake) {
+      final lote = await sesion.shakeStore.leerTrozos(
+        molde: molde,
+        archivo: archivo,
+        indices: indices,
+      );
+      hits += lote.length;
+      fallos += indices.length - lote.length;
+      return lote;
+    }
     final db = sesion.base;
     final marcas = List.filled(indices.length, '?').join(', ');
     final rs = db.select(
@@ -83,6 +97,72 @@ class TrozoCache {
     }
   }
 
+  Future<Uint8List?> leerRangoMetadata({
+    required String archivo,
+    required String identidad,
+    required int inicio,
+    required int largo,
+  }) async {
+    final archivoCache = _claveRangoMetadata(archivo, identidad, inicio, largo);
+    if (sesion.usaShake) {
+      final resultado = await sesion.shakeStore.leer(
+        tipo: 'metadata',
+        molde: molde,
+        archivo: archivo,
+        grupo: '$identidad:$inicio:$largo',
+      );
+      if (resultado != null) hits++;
+      if (resultado == null) fallos++;
+      return resultado;
+    }
+    return leer(archivo: archivoCache, indice: 0);
+  }
+
+  Future<void> guardarRangoMetadata({
+    required String archivo,
+    required String identidad,
+    required int inicio,
+    required int largo,
+    required Uint8List datos,
+  }) async {
+    final archivoCache = _claveRangoMetadata(archivo, identidad, inicio, largo);
+    if (sesion.usaShake) {
+      await sesion.shakeStore.guardar(
+        items: [
+          ShakeCacheItem(
+            tipo: 'metadata',
+            molde: molde,
+            archivo: archivo,
+            grupo: '$identidad:$inicio:$largo',
+            datos: datos,
+          ),
+        ],
+        limiteMoldeBytes: limiteBytes,
+        tiposLimitados: const {'trozo', 'metadata'},
+      );
+    } else {
+      await guardar(
+        archivo: archivoCache,
+        indice: 0,
+        paquete: datos,
+      );
+      return;
+    }
+    await sesion.evictarGlobalSiToca();
+    await sesion.persistir();
+  }
+
+  static String _claveRangoMetadata(
+    String archivo,
+    String identidad,
+    int inicio,
+    int largo,
+  ) {
+    final archivoCodificado = base64Url.encode(utf8.encode(archivo));
+    final identidadCodificada = base64Url.encode(utf8.encode(identidad));
+    return '$_metaPrefix$archivoCodificado:$identidadCodificada:$inicio:$largo';
+  }
+
   /// Guarda el paquete crudo y evicta lo más viejo si pasa el límite.
   Future<void> guardar({
     required String archivo,
@@ -99,6 +179,26 @@ class TrozoCache {
     required Map<int, Uint8List> paquetes,
   }) async {
     if (paquetes.isEmpty) return;
+    if (sesion.usaShake) {
+      await sesion.shakeStore.guardar(
+        items: [
+          for (final entrada in paquetes.entries)
+            ShakeCacheItem(
+              tipo: 'trozo',
+              molde: molde,
+              archivo: archivo,
+              grupo: '$archivo:${entrada.key}',
+              indice: entrada.key,
+              datos: entrada.value,
+            ),
+        ],
+        limiteMoldeBytes: limiteBytes,
+        tiposLimitados: const {'trozo', 'metadata'},
+      );
+      await sesion.evictarGlobalSiToca();
+      await sesion.persistir();
+      return;
+    }
     final db = sesion.base;
     final ahora = DateTime.now().microsecondsSinceEpoch;
     for (final e in paquetes.entries) {
@@ -143,16 +243,31 @@ class TrozoCache {
   }
 
   /// Cuánto ocupa la caché de este molde (para el log).
-  Future<int> bytesEnCache() async => _total(sesion.base);
+  Future<int> bytesEnCache() async {
+    if (sesion.usaShake) {
+      return sesion.shakeStore.bytes(
+        molde: molde,
+        tipos: const {'trozo', 'metadata'},
+      );
+    }
+    return _total(sesion.base);
+  }
 
   /// Vacía TODA la caché (todos los moldes). Se reconstruye sola.
   static Future<void> limpiarTodo(SesionCache sesion) async {
+    if (sesion.usaShake) {
+      await sesion.shakeStore.limpiar(tipos: const {'trozo', 'metadata'});
+      return;
+    }
     sesion.base.execute('DELETE FROM "$tabla";');
     await sesion.persistir();
   }
 
   /// Total de todos los moldes (para el Admin).
   static Future<int> bytesTotales(SesionCache sesion) async {
+    if (sesion.usaShake) {
+      return sesion.shakeStore.bytes(tipos: const {'trozo', 'metadata'});
+    }
     final rs = sesion.base.select(
       'SELECT COALESCE(SUM(tamano), 0) AS t FROM "$tabla";',
     );
@@ -163,6 +278,13 @@ class TrozoCache {
       'caché $hits hits/$fallos miss (molde "$molde")';
 
   Future<void> limpiarMolde() async {
+    if (sesion.usaShake) {
+      await sesion.shakeStore.limpiar(
+        molde: molde,
+        tipos: const {'trozo', 'metadata'},
+      );
+      return;
+    }
     sesion.base.execute(
         'DELETE FROM "$tabla" WHERE molde = ?;', [molde]);
     await sesion.persistir();
@@ -172,6 +294,13 @@ class TrozoCache {
   /// envenenan la caché y todo falla con MAC).
   static Future<void> limpiarMoldeDe(
       SesionCache sesion, String molde) async {
+    if (sesion.usaShake) {
+      await sesion.shakeStore.limpiar(
+        molde: molde,
+        tipos: const {'trozo', 'metadata'},
+      );
+      return;
+    }
     try {
       sesion.base.execute(
           'DELETE FROM "$tabla" WHERE molde = ?;', [molde]);
@@ -181,10 +310,22 @@ class TrozoCache {
 
   /// Purga un archivo (MAC falló: paquetes de otro .mld).
   Future<void> limpiarArchivo(String archivo) async {
+    if (sesion.usaShake) {
+      await sesion.shakeStore.limpiar(
+        molde: molde,
+        archivo: archivo,
+        tipos: const {'trozo', 'metadata'},
+      );
+      return;
+    }
     try {
+      final prefijo =
+          '$_metaPrefix${base64Url.encode(utf8.encode(archivo))}:';
       sesion.base.execute(
-          'DELETE FROM "$tabla" WHERE molde = ? AND archivo = ?;',
-          [molde, archivo]);
+        'DELETE FROM "$tabla" WHERE molde = ? AND (archivo = ? OR '
+        'substr(archivo, 1, ?) = ?);',
+        [molde, archivo, prefijo.length, prefijo],
+      );
       await sesion.persistir();
     } catch (_) {}
   }

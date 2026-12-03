@@ -207,8 +207,32 @@ class CreateMoldeSql {
               ShakeXorMolde.legacyHeaderLength + ShakeXorMolde.footerLength) {
         throw StateError('mediablock: no se puede leer el manifiesto MLDX');
       }
-      final prefix = await readRange(
-        info.nombre,
+      final cache = cacheManifiesto?.call(info.nombre);
+      final cacheIdentidad = '${info.sal}:${info.total}:${info.cifrado}';
+      Future<Uint8List?> leerRango(int inicio, int largo) async {
+        if (cache != null) {
+          final guardado = await cache.leerRangoMetadata(
+            archivo: info.nombre,
+            identidad: cacheIdentidad,
+            inicio: inicio,
+            largo: largo,
+          );
+          if (guardado != null && guardado.length == largo) return guardado;
+        }
+        final bytes = await readRange(info.nombre, inicio, largo);
+        if (cache != null && bytes != null && bytes.length == largo) {
+          await cache.guardarRangoMetadata(
+            archivo: info.nombre,
+            identidad: cacheIdentidad,
+            inicio: inicio,
+            largo: largo,
+            datos: bytes,
+          );
+        }
+        return bytes;
+      }
+
+      final prefix = await leerRango(
         0,
         ShakeXorMolde.magic.length + 1,
       );
@@ -218,7 +242,7 @@ class CreateMoldeSql {
       final salt = ShakeXorMolde.salDesdeHex(info.sal);
       final formatVersion = ShakeXorMolde.versionDesdePrefijo(prefix);
       final headerLength = ShakeXorMolde.longitudCabecera(formatVersion);
-      final headerBytes = await readRange(info.nombre, 0, headerLength);
+      final headerBytes = await leerRango(0, headerLength);
       if (headerBytes == null || headerBytes.length != headerLength) {
         throw StateError('mediablock: cabecera MLDX incompleta');
       }
@@ -230,8 +254,7 @@ class CreateMoldeSql {
       late final int manifestStart;
       late final int manifestLength;
       if (formatVersion == ShakeXorMolde.legacyVersion) {
-        final footer = await readRange(
-          info.nombre,
+        final footer = await leerRango(
           info.total - ShakeXorMolde.footerLength,
           ShakeXorMolde.footerLength,
         );
@@ -256,8 +279,7 @@ class CreateMoldeSql {
               manifestStart + manifestLength != info.total)) {
         throw FormatException('Rango de manifiesto MLDX inválido');
       }
-      final encrypted = await readRange(
-        info.nombre,
+      final encrypted = await leerRango(
         manifestStart,
         manifestLength,
       );
@@ -1299,6 +1321,9 @@ class CreateMoldeSql {
   /// null = sin remoto (como antes: error si falta el archivo).
   static Future<Uint8List?> Function(String molde, int absoluto, int largo)?
       remoto;
+
+  /// Cache resolver for metadata ranges fetched from a remote MLDX file.
+  static TrozoCache? Function(String molde)? cacheManifiesto;
 
   /// Mapea filas crudas a FichaArchivo (descifra en batch solo las
   /// legacy con `*_c`; las nuevas ya vienen en bruto y no tocan

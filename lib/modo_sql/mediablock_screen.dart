@@ -115,7 +115,9 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   int _limiteTrozosKb = 512;
   int _limitePreviasMb = 256;
   int _limiteGlobalMb = 1024;
+  ModoCache _modoCache = ModoCache.sql;
   int _memLibreMb = 2048;
+  late Future<void> _ajustesListos;
 
   /// Tope RAM total (previas+stash+minis) según memoria libre.
   int _topeRamBytes = 1024 * 1024 * 1024;
@@ -219,6 +221,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     _tabs.dispose();
     CajaSql.log = null;
     Indice.log = null;
+    CreateMoldeSql.cacheManifiesto = null;
     _captura.cerrar();
     _nombreCtrl.dispose();
     _carpetaCtrl.dispose();
@@ -274,7 +277,14 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     // Avisos de formato (lo viejo sale en rojo en la bitácora).
     CajaSql.log = _add;
     Indice.log = _add;
-    _cargarAjustes();
+    CreateMoldeSql.cacheManifiesto = (molde) => _sesionCache.abierta
+        ? TrozoCache(
+            sesion: _sesionCache,
+            molde: molde,
+            limiteBytes: _limiteTrozosKb * 1024,
+          )
+        : null;
+    _ajustesListos = _cargarAjustes();
     _telegramAuthSub = _telegramUser.authChanges.listen((auth) {
       if (!mounted) return;
       setState(() {
@@ -517,12 +527,15 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     try {
       await TrozoCache.limpiarTodo(_sesionCache);
       await PreviaCache.limpiarTodo(_sesionCache);
+      await _sesionCache.limpiarBackendInactivo();
       if (!mounted) return;
       setState(() {
         _cacheBytes.clear();
         _cacheResumen = 'vacía';
       });
-      _add('✓ cachés vaciadas (trozos + previas, se reconstruyen solas)');
+      _add(
+        '✓ cachés SQL y SHAKE vaciadas (trozos + previas; se reconstruyen solas)',
+      );
     } catch (e) {
       _add('✗ vaciar cachés: $e');
     }
@@ -575,7 +588,36 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                     },
                   ),
                   const SizedBox(height: 12),
-                  const Text('Cachés (sqlite cifradas, misma pass del índice)',
+                  const Text('Modo de caché persistente',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  DropdownButton<ModoCache>(
+                    value: _modoCache,
+                    isExpanded: true,
+                    items: const [
+                      DropdownMenuItem(
+                        value: ModoCache.sql,
+                        child: Text('SQL cifrada (predeterminada)'),
+                      ),
+                      DropdownMenuItem(
+                        value: ModoCache.shake,
+                        child: Text('SHAKE por bloques'),
+                      ),
+                    ],
+                    onChanged: (modo) {
+                      if (modo != null) {
+                        unawaited(_seleccionarModoCache(modo));
+                      }
+                    },
+                  ),
+                  Text(
+                    'Guarda solo los rangos y metadatos solicitados; no '
+                    'descarga el .mld completo. Se aplica al desbloquear '
+                    'el índice.',
+                    style:
+                        TextStyle(fontSize: 12, color: Paleta.suave(context)),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text('Límites de caché',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 4),
                   Text('Trozos por molde: ${fmtBytes(_limiteTrozosKb * 1024)} '

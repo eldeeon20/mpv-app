@@ -40,6 +40,9 @@ extension AjustesMbExt on _MediaBlockScreenState {
             ((m['previasMb'] as num?)?.toInt() ?? 256).clamp(50, 8192);
         _limiteGlobalMb =
             ((m['globalMb'] as num?)?.toInt() ?? 1024).clamp(100, 16384);
+        _modoCache = m['cacheMode'] == 'shake'
+            ? ModoCache.shake
+            : ModoCache.sql;
       }
     } catch (_) {}
     // Trozos con tope de memoria libre (no prometer lo que no hay).
@@ -75,7 +78,7 @@ extension AjustesMbExt on _MediaBlockScreenState {
     _minis.topeBytes = tope ~/ 2;
     _previasEvictar();
   }
-  Future<void> _guardarAjustes() async {
+  Future<bool> _guardarAjustes() async {
     try {
       await AppDb.guardar(
         _kAjustesModo,
@@ -83,10 +86,29 @@ extension AjustesMbExt on _MediaBlockScreenState {
           'trozosKb': _limiteTrozosKb,
           'previasMb': _limitePreviasMb,
           'globalMb': _limiteGlobalMb,
+          'cacheMode': _modoCache.name,
           'sqlRutas': _sqlRutas,
         }))),
       );
-    } catch (_) {}
+      return true;
+    } catch (e) {
+      _add('⚠ no se pudieron guardar los ajustes: $e');
+      return false;
+    }
+  }
+
+  Future<void> _seleccionarModoCache(ModoCache modo) async {
+    if (_modoCache == modo) return;
+    final anterior = _modoCache;
+    setState(() => _modoCache = modo);
+    if (!await _guardarAjustes()) {
+      if (mounted) setState(() => _modoCache = anterior);
+      return;
+    }
+    _add(
+      '· modo de caché guardado: ${modo.name.toUpperCase()}; '
+      'se aplica al volver a desbloquear el índice',
+    );
   }
 
   /// Total de cachés (trozos + previas, todos los moldes).
