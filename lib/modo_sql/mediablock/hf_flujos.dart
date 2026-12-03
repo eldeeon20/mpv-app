@@ -519,11 +519,12 @@ extension HfFlujosExt on _MediaBlockScreenState {
   }) async {
     final ent = await Indice.entrada(pass: passIndice, nombre: nombre);
     if (ent == null) throw StateError('"$nombre" no está en indice.db');
-    final claveMolde = _passPorMolde[nombre]?.isNotEmpty == true
-        ? _passPorMolde[nombre]!
-        : (nombre == _infoAbierta?.nombre ? _clave : '');
-    if (claveMolde.isEmpty) {
-      throw StateError('falta la clave de "$nombre" guardada en indice.db');
+    var claveSql = _passSqlPorMolde[nombre] ?? '${ent['pass_sql'] ?? ''}';
+    if (claveSql.isEmpty && _infoAbierta?.nombre == nombre) {
+      claveSql = _clave;
+    }
+    if (claveSql.isEmpty) {
+      throw StateError('falta la clave SQL de "$nombre" guardada en indice.db');
     }
 
     final rutaMld = '${ent['mld_ruta'] ?? ''}';
@@ -550,7 +551,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
     }
     final cajaSql = CajaSql();
     try {
-      await cajaSql.abrirRuta(rutaSql, clave: claveMolde);
+      await cajaSql.abrirRuta(rutaSql, clave: claveSql);
     } finally {
       cajaSql.cerrar();
     }
@@ -625,7 +626,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
     );
     final rutaManifiesto = await TelegramMldManifestStore.crear(
       nombre: nombre,
-      clave: claveMolde,
+      clave: claveSql,
       manifest: completo,
     );
     final subidaManifiesto = await _telegramBot.subirArchivo(
@@ -704,11 +705,12 @@ extension HfFlujosExt on _MediaBlockScreenState {
         'restaurá el indice.db correcto o volvé a registrar esa cuenta',
       );
     }
-    final claveMolde = _passPorMolde[nombre]?.isNotEmpty == true
-        ? _passPorMolde[nombre]!
-        : (nombre == _infoAbierta?.nombre ? _clave : '');
-    if (claveMolde.isEmpty) {
-      throw StateError('falta la clave de "$nombre" guardada en indice.db');
+    var claveSql = _passSqlPorMolde[nombre] ?? '${ent['pass_sql'] ?? ''}';
+    if (claveSql.isEmpty && _infoAbierta?.nombre == nombre) {
+      claveSql = _clave;
+    }
+    if (claveSql.isEmpty) {
+      throw StateError('falta la clave SQL de "$nombre" guardada en indice.db');
     }
     final manifestFileId = '${meta?['manifest_file_id'] ?? ''}';
     if (manifestFileId.isEmpty) {
@@ -718,7 +720,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
     try {
       final manifest = await _telegramLeerManifiesto(
         nombre: nombre,
-        clave: claveMolde,
+        clave: claveSql,
         token: config.token,
         fileId: manifestFileId,
       );
@@ -734,7 +736,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
       if (await sqlDestino.exists()) {
         final sqlLocal = CajaSql();
         try {
-          await sqlLocal.abrirRuta(sqlDestino.path, clave: claveMolde);
+          await sqlLocal.abrirRuta(sqlDestino.path, clave: claveSql);
         } finally {
           sqlLocal.cerrar();
         }
@@ -768,7 +770,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
         }
         final sqlRemota = CajaSql();
         try {
-          await sqlRemota.abrirRuta(sqlTemporal.path, clave: claveMolde);
+          await sqlRemota.abrirRuta(sqlTemporal.path, clave: claveSql);
         } finally {
           sqlRemota.cerrar();
         }

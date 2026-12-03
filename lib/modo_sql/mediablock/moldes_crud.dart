@@ -454,7 +454,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           }
           final manifest = await _telegramLeerManifiesto(
             nombre: nombre,
-            clave: _clave,
+            clave: claveSql,
             token: legacy.token,
             fileId: fileId,
           );
