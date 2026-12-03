@@ -21,16 +21,8 @@ Future<void> mostrarVistaArchivo({
   final fmt = f.formato.toLowerCase();
   late final Widget cuerpo;
   if (imgs.contains(fmt)) {
-    // Decodificar a resolución de pantalla: un PNG grande podía
-    // convertirse en un bitmap de cientos de MB en RAM.
-    final ancho = (MediaQuery.sizeOf(context).width *
-            MediaQuery.devicePixelRatioOf(context) *
-            2)
-        .round()
-        .clamp(320, 2560);
     cuerpo = Image.memory(
       datos,
-      cacheWidth: ancho,
       errorBuilder: (_, __, ___) =>
           const Text('bytes descifrados pero no es imagen válida'),
     );
