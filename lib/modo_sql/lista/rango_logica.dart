@@ -15,6 +15,7 @@ Future<String> pedirRangoTexto({
   TrozoCache? cache,
   MoldeInfo? info,
   List<FichaArchivo>? filas,
+  void Function(String s)? log,
 }) async {
   try {
     final datos = await CreateMoldeSql.pedirRango(
@@ -26,6 +27,7 @@ Future<String> pedirRangoTexto({
       cache: cache,
       info: info,
       filas: filas,
+      log: log,
     );
     final hex = datos
         .take(64)

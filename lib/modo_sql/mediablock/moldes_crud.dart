@@ -369,8 +369,6 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         _add('✗ abrir: "$nombre" no está en tu SQL');
         return;
       }
-      final filas =
-          await CreateMoldeSql.filasDe(claveSql: claveSql, molde: nombre);
       // USER abre su SQL (info+filas); el server solo abre el .mld.
       // Sin tu SQL el server no sabe qué trae el molde.
       // Sin .mld local no se rompe: los trozos vienen de HF por
@@ -484,6 +482,10 @@ extension MoldesCrudExt on _MediaBlockScreenState {
             'archivos sin los file_id guardados en ese índice.');
       }
       if (!mounted) return;
+      // Recién acá, con el remoto ya configurado: filasDe() lee el
+      // manifiesto MLDX y necesita saber de dónde pedir los rangos.
+      final filas =
+          await CreateMoldeSql.filasDe(claveSql: claveSql, molde: nombre);
       // Caché en bruto sobre la sesión (misma pass del índice).
       final TrozoCache? cache = _sesionCache.abierta
           ? TrozoCache(
