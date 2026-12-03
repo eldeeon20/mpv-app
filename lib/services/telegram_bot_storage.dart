@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'tg_parte_cache.dart';
+
 const int telegramMldPartBytes = 19 * 1000 * 1000;
 
 class TelegramMldPart {
@@ -171,16 +173,19 @@ class TelegramBotStorage {
   final Uri _apiBase;
   final int _partBytes;
   final Duration _timeout;
+  final TgParteCache? cachePartes;
 
   TelegramBotStorage({
     http.Client? client,
     Uri? apiBase,
     int partBytes = telegramMldPartBytes,
     Duration timeout = const Duration(minutes: 5),
+    TgParteCache? cachePartes,
   })  : _client = client ?? http.Client(),
         _apiBase = apiBase ?? Uri(scheme: 'https', host: 'api.telegram.org'),
         _partBytes = partBytes,
-        _timeout = timeout {
+        _timeout = timeout,
+        cachePartes = cachePartes {
     if (partBytes <= 0 || partBytes >= 20 * 1000 * 1000) {
       throw ArgumentError.value(partBytes, 'partBytes',
           'debe ser menor al límite de descarga de 20 MB');
@@ -359,6 +364,7 @@ class TelegramBotStorage {
 
   Future<Uint8List> leerRango({
     required String token,
+    required String molde,
     required TelegramMldManifest manifest,
     required int start,
     required int length,
@@ -372,27 +378,35 @@ class TelegramBotStorage {
       final partEnd = part.offset + part.length;
       if (part.offset >= end || partEnd <= start) continue;
 
-      final tempDir = await Directory.systemTemp.createTemp('mpv_tg_range_');
-      final temp =
-          File('${tempDir.path}${Platform.pathSeparator}${part.offset}.part');
-      try {
-        await _descargarParte(token, part, temp);
-        final localStart = (start - part.offset).clamp(0, part.length).toInt();
-        final localEnd = (end - part.offset).clamp(0, part.length).toInt();
-        final handle = await temp.open(mode: FileMode.read);
+      List<int>? datos = await cachePartes?.leer(molde, part.offset);
+      if (datos == null || datos.length != part.length) {
+        final tempDir = await Directory.systemTemp.createTemp('mpv_tg_range_');
+        final temp =
+            File('${tempDir.path}${Platform.pathSeparator}${part.offset}.part');
         try {
-          await handle.setPosition(localStart);
-          final bytes = await handle.read(localEnd - localStart);
-          if (bytes.length != localEnd - localStart) {
-            throw StateError('Parte Telegram incompleta en disco');
-          }
-          output.add(bytes);
+          await _descargarParte(token, part, temp);
+          datos = await temp.readAsBytes();
         } finally {
-          await handle.close();
+          await tempDir.delete(recursive: true);
         }
-      } finally {
-        await tempDir.delete(recursive: true);
+        if (datos.length != part.length) {
+          throw StateError('Parte Telegram incompleta en disco');
+        }
+        await cachePartes?.guardar(
+          molde: molde,
+          offset: part.offset,
+          tamano: part.length,
+          fileId: part.fileId,
+          datos: datos,
+        );
       }
+      final localStart = (start - part.offset).clamp(0, part.length).toInt();
+      final localEnd = (end - part.offset).clamp(0, part.length).toInt();
+      output.add(Uint8List.sublistView(
+        datos is Uint8List ? datos : Uint8List.fromList(datos),
+        localStart,
+        localEnd,
+      ));
     }
     final bytes = output.takeBytes();
     if (bytes.length != length) {

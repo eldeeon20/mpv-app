@@ -21,6 +21,9 @@ class Settings {
   /// Tema: 0 = sistema, 1 = claro, 2 = oscuro.
   int themeMode = 0;
 
+  /// Partes crudas de Telegram a conservar en disco (0 = sin caché).
+  int tgPartesCacheMax = 100;
+
   /// Claves guardadas de Pkarr y Nostr (secretos en hex, cifrados junto
   /// con el resto en app.db).
   List<Map<String, dynamic>> pkarrKeys = [];
@@ -99,6 +102,7 @@ class Settings {
       final map = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
       mediaShowUri = map['mediaShowUri'] as bool? ?? false;
       themeMode = (map['themeMode'] as int?) ?? 0;
+      tgPartesCacheMax = (map['tgPartesCacheMax'] as num?)?.toInt() ?? 100;
       if (map['pkarrKeys'] is List) {
         pkarrKeys = map['pkarrKeys']
             .whereType<Map>()
@@ -123,6 +127,7 @@ class Settings {
       final map = {
         'mediaShowUri': mediaShowUri,
         'themeMode': themeMode,
+        'tgPartesCacheMax': tgPartesCacheMax,
         'pkarrKeys': pkarrKeys,
         'nostrKeys': nostrKeys,
       };
