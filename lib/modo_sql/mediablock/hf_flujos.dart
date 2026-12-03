@@ -959,7 +959,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
   /// se crea una versión nueva, si no se crea el dataset.
   Future<void> _kaggleSubirMolde() async {
     final nombres = _selSubir.isNotEmpty
-        ? _selSubir.toList()..sort()
+        ? (_selSubir.toList()..sort())
         : (_infoAbierta == null ? <String>[] : [_infoAbierta!.nombre]);
     if (nombres.isEmpty) {
       _add('· abrí un molde o seleccioná varios para subir a Kaggle');
