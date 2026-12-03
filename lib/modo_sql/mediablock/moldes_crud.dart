@@ -369,6 +369,21 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         _add('✗ abrir: "$nombre" no está en tu SQL');
         return;
       }
+      // Sin .mld local: bajarlo de Telegram usando el file_id del
+      // hash.db que ya guardó la subida. Sin eso no hay manifiesto que
+      // leer, así que se descarga ANTES de intentar abrir.
+      if (!info.ruta.startsWith('hf://') &&
+          !await File(info.ruta).exists()) {
+        try {
+          await _telegramBajarMld(
+            nombre: nombre,
+            claveSql: claveSql,
+          );
+        } catch (e) {
+          _add('✗ bajar .mld de Telegram: $e');
+          return;
+        }
+      }
       final filas =
           await CreateMoldeSql.filasDe(claveSql: claveSql, molde: nombre);
       // USER abre su SQL (info+filas); el server solo abre el .mld.

@@ -843,6 +843,87 @@ extension HfFlujosExt on _MediaBlockScreenState {
     }
   }
 
+  /// Baja el `.mld` completo desde Telegram usando el `file_id` del
+  /// hash.db guardado en index.db. Las partes se unen en orden de offset.
+  Future<void> _telegramBajarMld({
+    required String nombre,
+    required String claveSql,
+  }) async {
+    final pi = await _passIndice();
+    final teleMeta = await Indice.manifiestoTelegram(pass: pi, nombre: nombre);
+    if (teleMeta == null || '${teleMeta['modo'] ?? ''}' != 'bot') {
+      throw StateError('index.db no tiene copia Telegram de "$nombre"');
+    }
+    final accountId = '${teleMeta['account_id'] ?? ''}';
+    final account = accountId.isEmpty
+        ? null
+        : await Indice.cuentaNube(pass: pi, id: accountId);
+    final config = account == null
+        ? await Indice.botTelegram(pi)
+        : (token: account.token, chatId: account.destino);
+    if (config.token.isEmpty) {
+      throw StateError('falta el token del Bot API en index.db');
+    }
+    final fileId = '${teleMeta['manifest_file_id'] ?? ''}';
+    if (fileId.isEmpty) {
+      throw StateError('index.db no tiene file_id del hash.db');
+    }
+    final manifest = await _telegramLeerManifiesto(
+      nombre: nombre,
+      clave: claveSql,
+      token: config.token,
+      fileId: fileId,
+    );
+
+    final destino = await MediaBase.archivoMolde(nombre);
+    await destino.parent.create(recursive: true);
+    final temporal = File('${destino.path}.bajando');
+    final sink = temporal.openWrite();
+    var bytes = 0;
+    try {
+      final partes = [...manifest.parts]
+        ..sort((a, b) => a.offset.compareTo(b.offset));
+      for (final p in partes) {
+        final tmp = File(
+            '${Directory.systemTemp.path}/tg_mld_${p.offset}_'
+            '${DateTime.now().microsecondsSinceEpoch}.part');
+        try {
+          await _telegramBot.descargarArchivo(
+            token: config.token,
+            fileId: p.fileId,
+            destination: tmp,
+          );
+          final len = await tmp.length();
+          if (len != p.length) {
+            throw StateError('parte incompleta (${len}/${p.length})');
+          }
+          sink.add(await tmp.readAsBytes());
+          bytes += len;
+          if (mounted) {
+            _add('· Telegram "$nombre": ${bytes}/${manifest.size} bytes');
+          }
+        } finally {
+          if (await tmp.exists()) await tmp.delete();
+        }
+      }
+    } finally {
+      await sink.close();
+    }
+    if (bytes != manifest.size) {
+      await temporal.delete();
+      throw StateError('molde incompleto (${bytes}/${manifest.size})');
+    }
+    if (await destino.exists()) await destino.delete();
+    await temporal.rename(destino.path);
+    await Indice.actualizarRutas(
+      pass: pi,
+      nombre: nombre,
+      dbRuta: '',
+      mldRuta: destino.path,
+    );
+    _add('✓ .mld de "$nombre" bajado de Telegram (${manifest.size} bytes)');
+  }
+
   Future<void> _telegramCuentaGuardar() async {
     try {
       final pass = await _passIndice();
