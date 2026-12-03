@@ -8,6 +8,7 @@ import 'package:pr_app/modo_sql/cache/sesion_cache.dart';
 import 'package:pr_app/modo_sql/cache/trozo_cache.dart';
 import 'package:pr_app/modo_sql/media_server/base.dart';
 import 'package:pr_app/modo_sql/media_server/claves_molde_v3.dart';
+import 'package:pr_app/modo_sql/media_server/duro.dart';
 import 'package:pr_app/modo_sql/media_server/shake_xor_molde.dart';
 import 'package:pr_app/modo_sql/tool/create_molde_sql.dart';
 import 'package:pr_app/services/shake_argon.dart';
