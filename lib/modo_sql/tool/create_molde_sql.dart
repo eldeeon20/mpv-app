@@ -202,10 +202,18 @@ class CreateMoldeSql {
       );
     } else {
       final readRange = remoto;
-      if (readRange == null ||
-          info.total <
-              ShakeXorMolde.legacyHeaderLength + ShakeXorMolde.footerLength) {
-        throw StateError('mediablock: no se puede leer el manifiesto MLDX');
+      if (readRange == null) {
+        throw StateError(
+          'mediablock: sin copia remota configurada para "$info.nombre" '
+          '(index.db no tiene file_id del hash.db o no se pudo bajar)',
+        );
+      }
+      if (info.total <
+          ShakeXorMolde.legacyHeaderLength + ShakeXorMolde.footerLength) {
+        throw StateError(
+          'mediablock: total de molde inválido (${info.total} bytes) '
+          'para leer el manifiesto de "${info.nombre}"',
+        );
       }
       final cache = cacheManifiesto?.call(info.nombre);
       final cacheIdentidad = '${info.sal}:${info.total}:${info.cifrado}';
