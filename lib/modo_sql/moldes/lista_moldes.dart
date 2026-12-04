@@ -102,15 +102,36 @@ class _ListaMoldesState extends State<ListaMoldes> {
             IconButton(
               icon: const Icon(Icons.arrow_back_rounded, size: 18),
               tooltip: 'Subir',
+              visualDensity: VisualDensity.compact,
               onPressed: () => setState(() => _vista = _padre(vista)),
             ),
+          const SizedBox(width: 4),
           Expanded(
-            child: Text(vista.isEmpty ? 'Moldes (carpetas)' : vista,
-                style: const TextStyle(fontWeight: FontWeight.bold)),
+            child: Text(vista.isEmpty ? 'Moldes' : vista,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.2)),
           ),
+          if (widget.moldes.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: Paleta.acentoSuave(context),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text('${widget.moldes.length}',
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Paleta.acento(context))),
+            ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded, size: 18),
             tooltip: 'Recargar',
+            visualDensity: VisualDensity.compact,
             onPressed: widget.cargando ? null : widget.onRecargar,
           ),
         ]),
@@ -192,39 +213,63 @@ class _ListaMoldesState extends State<ListaMoldes> {
     }
 
     return Card(
-      margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 0),
+      margin: const EdgeInsets.symmetric(vertical: 3, horizontal: 0),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: Paleta.borde(context)),
+      ),
       child: ListTile(
         dense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10),
         leading: conChecks
             ? IconButton(
+                constraints:
+                    const BoxConstraints.tightFor(width: 36, height: 36),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
                 icon: Icon(
                   todos
                       ? Icons.check_box_rounded
                       : (algunos
                           ? Icons.indeterminate_check_box_rounded
                           : Icons.check_box_outline_blank_rounded),
-                  size: 28,
+                  size: 26,
                   color: todos || algunos
-                      ? Colors.lightBlueAccent
+                      ? Paleta.acento(context)
                       : Colors.grey,
                 ),
                 tooltip: todos ? 'Desmarcar todo' : 'Marcar todo',
                 onPressed: alternar,
               )
-            : const Icon(Icons.folder_rounded,
-                size: 28, color: Colors.amber),
+            : Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: Colors.amber.withValues(alpha: .16),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: const Icon(Icons.folder_rounded,
+                    size: 22, color: Colors.amber),
+              ),
         title: Text(s,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style:
-                const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
         subtitle: Text(
             '${_cuantos(s)} molde(s)'
             '${conChecks && marcados > 0 ? ' · $marcados check' : ''}',
-            style: const TextStyle(fontSize: 10)),
+            style: TextStyle(fontSize: 10, color: Paleta.suave(context))),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (widget.onRenombrarCarpeta != null)
               IconButton(
+                constraints:
+                    const BoxConstraints.tightFor(width: 34, height: 34),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.drive_file_rename_outline, size: 18),
                 tooltip: 'Renombrar carpeta (solo índice)',
                 onPressed: () => widget.onRenombrarCarpeta!(
@@ -235,8 +280,9 @@ class _ListaMoldesState extends State<ListaMoldes> {
           ],
         ),
         selected: todos || algunos,
-        onTap: () => setState(() => _vista =
-            vista.isEmpty ? s : '$vista/$s'),
+        selectedTileColor: Paleta.acentoSuave(context),
+        onTap: () =>
+            setState(() => _vista = vista.isEmpty ? s : '$vista/$s'),
         onLongPress: conChecks ? alternar : null,
       ),
     );
@@ -244,15 +290,51 @@ class _ListaMoldesState extends State<ListaMoldes> {
 
   Widget _tile(BuildContext context, MoldeInfo m) {
     final sel = widget.seleccion?.contains(m.nombre) ?? false;
+    final abierto = widget.abierta == m.nombre;
+    Widget accion(IconData icono, String tip, VoidCallback fn, Color color) {
+      return IconButton(
+        constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+        padding: EdgeInsets.zero,
+        visualDensity: VisualDensity.compact,
+        icon: Icon(icono, size: 18, color: color),
+        tooltip: tip,
+        onPressed: fn,
+      );
+    }
+
     return Card(
-      margin: const EdgeInsets.symmetric(vertical: 4),
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: abierto || sel
+              ? Paleta.seleccion(context)
+              : Paleta.borde(context),
+          width: abierto || sel ? 1.4 : 1,
+        ),
+      ),
       child: ListTile(
         dense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10),
         leading: widget.seleccion == null
-            ? const Icon(Icons.folder_rounded,
-                size: 28, color: Colors.amber)
+            ? Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: Paleta.acentoSuave(context),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(Icons.inventory_2_outlined,
+                    size: 20, color: Paleta.acento(context)),
+              )
             : IconButton(
-                tooltip: sel ? 'Quitar de la selección' : 'Seleccionar molde',
+                constraints:
+                    const BoxConstraints.tightFor(width: 36, height: 36),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                tooltip:
+                    sel ? 'Quitar de la selección' : 'Seleccionar molde',
                 onPressed: widget.onToggleSel == null
                     ? null
                     : () => widget.onToggleSel!(m.nombre),
@@ -260,29 +342,35 @@ class _ListaMoldesState extends State<ListaMoldes> {
                   sel
                       ? Icons.check_box_rounded
                       : Icons.check_box_outline_blank_rounded,
-                  size: 28,
-                  color: sel ? Colors.lightBlueAccent : Colors.grey,
+                  size: 26,
+                  color: sel ? Paleta.acento(context) : Colors.grey,
                 ),
               ),
-        selected: widget.abierta == m.nombre || sel,
+        selected: abierto || sel,
+        selectedTileColor: Paleta.acentoSuave(context),
         title: Row(children: [
           Expanded(
-            child:
-                Text(
-          widget.aliasPorMolde[m.nombre]?.isEmpty == false
-              ? widget.aliasPorMolde[m.nombre]!
-              : m.nombre,
-          style: const TextStyle(fontSize: 13),
-        ),
+            child: Text(
+              widget.aliasPorMolde[m.nombre]?.isEmpty == false
+                  ? widget.aliasPorMolde[m.nombre]!
+                  : m.nombre,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w600),
+            ),
           ),
           if (widget.hfInfo.containsKey(m.nombre))
-            const Icon(Icons.cloud_done_rounded,
-                size: 16, color: Colors.lightBlueAccent),
+            const Padding(
+              padding: EdgeInsets.only(left: 4),
+              child: Icon(Icons.cloud_done_rounded,
+                  size: 15, color: Colors.lightBlueAccent),
+            ),
           if (widget.telegramBotMoldes.contains(m.nombre))
             const Padding(
-              padding: EdgeInsets.only(left: 5),
+              padding: EdgeInsets.only(left: 4),
               child: Icon(Icons.smart_toy_outlined,
-                  size: 16, color: Colors.greenAccent),
+                  size: 15, color: Colors.greenAccent),
             ),
         ]),
         subtitle: Text(
@@ -294,7 +382,9 @@ class _ListaMoldesState extends State<ListaMoldes> {
                 (widget.telegramBotMoldes.contains(m.nombre)
                     ? ' · Telegram Bot'
                     : ''),
-            style: const TextStyle(fontSize: 10)),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 10, color: Paleta.suave(context))),
         // Tap = abrir SOLO este molde (no todos los del SQL).
         // En selección: tap marca/desmarca. Long-press inicia selección.
         onTap: () {
@@ -311,27 +401,18 @@ class _ListaMoldesState extends State<ListaMoldes> {
             : () => widget.onToggleSel!(m.nombre),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
           if (widget.onNube != null)
-            IconButton(
-              icon: const Icon(Icons.cloud_rounded,
-                  size: 18, color: Colors.lightBlueAccent),
-              tooltip: 'Subir o configurar cuentas de nube',
-              onPressed: () => widget.onNube!(m.nombre),
-            ),
+            accion(Icons.cloud_rounded, 'Subir o configurar cuentas de nube',
+                () => widget.onNube!(m.nombre), Colors.lightBlueAccent),
           if (widget.onMover != null)
-            IconButton(
-              icon: const Icon(Icons.folder_shared,
-                  size: 18, color: Colors.lightBlueAccent),
-              tooltip: 'Mover de carpeta (solo índice)',
-              onPressed: () => widget.onMover!(m.nombre),
-            ),
+            accion(Icons.folder_shared, 'Mover de carpeta (solo índice)',
+                () => widget.onMover!(m.nombre), Colors.lightBlueAccent),
           if (widget.onRenombrarCarpeta != null && widget.onMover != null)
-            IconButton(
-              icon: const Icon(Icons.drive_file_rename_outline,
-                  size: 18, color: Colors.lightBlueAccent),
-              tooltip: _carpetaDe(m.nombre).isEmpty
+            accion(
+              Icons.drive_file_rename_outline,
+              _carpetaDe(m.nombre).isEmpty
                   ? 'Crear carpeta para este molde'
                   : 'Renombrar su carpeta',
-              onPressed: () {
+              () {
                 final carpeta = _carpetaDe(m.nombre);
                 if (carpeta.isEmpty) {
                   widget.onMover!(m.nombre);
@@ -339,14 +420,11 @@ class _ListaMoldesState extends State<ListaMoldes> {
                   widget.onRenombrarCarpeta!(carpeta);
                 }
               },
+              Colors.lightBlueAccent,
             ),
           if (widget.conBorrar)
-            IconButton(
-              icon: const Icon(Icons.delete_outline_rounded,
-                  size: 18, color: Colors.redAccent),
-              tooltip: 'Borrar molde',
-              onPressed: () => widget.onBorrar(m.nombre),
-            ),
+            accion(Icons.delete_outline_rounded, 'Borrar molde',
+                () => widget.onBorrar(m.nombre), Colors.redAccent),
         ]),
       ),
     );

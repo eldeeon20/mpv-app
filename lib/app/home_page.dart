@@ -35,37 +35,70 @@ class _HomePageState extends State<HomePage> {
           child: ListView(
             padding: EdgeInsets.zero,
             children: [
-              const DrawerHeader(
-                child: Align(
-                  alignment: Alignment.bottomLeft,
-                  child: Text(
-                    'MPV · almacenamiento',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 22, 20, 14),
+                child: Row(children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Paleta.acentoSuave(context),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(Icons.lock_outline_rounded,
+                        color: Paleta.acento(context), size: 22),
                   ),
-                ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('MPV Storage',
+                            style: TextStyle(
+                                fontSize: 17, fontWeight: FontWeight.w800)),
+                        Text('almacenamiento cifrado',
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: Paleta.suave(context))),
+                      ],
+                    ),
+                  ),
+                ]),
               ),
+              const Divider(indent: 16, endIndent: 16),
               ListTile(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
                 leading: const Icon(Icons.grid_view_rounded),
                 title: const Text('Previas'),
                 onTap: () => _navigate(0),
               ),
               ListTile(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
                 leading: const Icon(Icons.folder_open_rounded),
                 title: const Text('Archivos'),
                 onTap: () => _navigate(1),
               ),
               ListTile(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
                 leading: const Icon(Icons.inventory_2_outlined),
                 title: const Text('Moldes'),
                 onTap: () => _navigate(3),
               ),
               ListTile(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
                 leading: const Icon(Icons.cloud_rounded),
                 title: const Text('Cuentas y servidores'),
                 subtitle: const Text('Telegram Bot · Hugging Face · TDLib'),
                 onTap: () => _navigate(5),
               ),
+              const Divider(indent: 16, endIndent: 16),
               ListTile(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
                 leading: const Icon(Icons.tune_rounded),
                 title: const Text('Ajustes'),
                 onTap: () => _navigate(4),

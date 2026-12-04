@@ -135,7 +135,9 @@ class MiniGrid extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                    fontSize: 9, backgroundColor: Colors.black54),
+                    fontSize: 9,
+                    color: Colors.white,
+                    backgroundColor: Colors.black54),
               ),
             ),
           ],
@@ -388,10 +390,11 @@ class _TileIcono extends StatelessWidget {
         ),
         Text(
           f.formato.isEmpty ? 'archivo' : f.formato,
-          style: const TextStyle(
+          style: TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.bold,
-              color: Colors.white70),
+              color: Theme.of(context).colorScheme.onSurface.withValues(
+                  alpha: .65)),
         ),
       ],
     );

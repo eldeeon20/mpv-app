@@ -526,6 +526,33 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     }
   }
 
+  /// Cambia el tema y lo guarda (Ajustes).
+  Future<void> _cambiarTema(int m) async {
+    Settings.instance.themeMode = m;
+    temaMode.value = m;
+    await Settings.instance.save();
+    if (mounted) setState(() {});
+  }
+
+  /// Título de sección de Ajustes (ícono + label + línea).
+  Widget _seccionTitulo(String texto, IconData icono) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 8),
+      child: Row(children: [
+        Icon(icono, size: 17, color: Paleta.acento(context)),
+        const SizedBox(width: 8),
+        Text(texto,
+            style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                letterSpacing: .3,
+                color: Paleta.acento(context))),
+        const SizedBox(width: 10),
+        Expanded(child: Divider(color: Paleta.borde(context), height: 1)),
+      ]),
+    );
+  }
+
   /// Ajustes: cachés (trozos + previas) + admin clásico abajo.
   /// (PanelAdmin ya es ListView: va en Expanded, no anidado.)
   Widget _tabAdmin() {
@@ -541,40 +568,50 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              padding: const EdgeInsets.fromLTRB(18, 14, 8, 4),
+              child: Row(children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Ajustes',
+                          style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.4)),
+                      Text('Tema, caché, Kaggle e índice',
+                          style: TextStyle(
+                              fontSize: 11, color: Paleta.suave(context))),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Cerrar',
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Tema',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
-                  SegmentedButton<int>(
-                    segments: const [
-                      ButtonSegment(
-                          value: 0,
-                          label: Text('Sistema'),
-                          icon: Icon(Icons.brightness_auto)),
-                      ButtonSegment(
-                          value: 1,
-                          label: Text('Claro'),
-                          icon: Icon(Icons.light_mode)),
-                      ButtonSegment(
-                          value: 2,
-                          label: Text('Oscuro'),
-                          icon: Icon(Icons.dark_mode)),
-                    ],
-                    selected: {Settings.instance.themeMode},
-                    onSelectionChanged: (s) async {
-                      final m = s.first;
-                      Settings.instance.themeMode = m;
-                      temaMode.value = m;
-                      await Settings.instance.save();
-                      if (mounted) setState(() {});
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('Modo de caché persistente',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  _seccionTitulo('Apariencia', Icons.palette_outlined),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final (valor, texto, icono) in const [
+                      (0, 'Auto', Icons.brightness_auto_rounded),
+                      (1, 'Claro', Icons.light_mode_rounded),
+                      (2, 'Oscuro', Icons.dark_mode_rounded),
+                    ])
+                      ChoiceChip(
+                        avatar: Icon(icono, size: 16),
+                        label: Text(texto),
+                        selected: Settings.instance.themeMode == valor,
+                        onSelected: (_) => _cambiarTema(valor),
+                      ),
+                  ]),
+                  _seccionTitulo('Caché', Icons.bolt_rounded),
                   DropdownButton<ModoCache>(
                     value: _modoCache,
                     isExpanded: true,
@@ -601,10 +638,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                     style:
                         TextStyle(fontSize: 12, color: Paleta.suave(context)),
                   ),
-                  const SizedBox(height: 8),
-                  const Text('Kaggle (token de API)',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
+                  _seccionTitulo('Kaggle', Icons.cloud_upload_outlined),
                   campoTexto(_kaggleUserCtrl, 'username de Kaggle'),
                   const SizedBox(height: 6),
                   campoTexto(_kaggleKeyCtrl, 'key del token', oculto: true),
@@ -626,10 +660,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                     label: const Text('Guardar token Kaggle',
                         style: TextStyle(fontSize: 11)),
                   ),
-                  const SizedBox(height: 12),
-                  const Text('Límites de caché',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
+                  _seccionTitulo('Límites de caché', Icons.tune_rounded),
                   Text('Trozos por molde: ${fmtBytes(_limiteTrozosKb * 1024)} '
                       '(tope: memoria libre ${fmtBytes(_memLibreMb * 1024 * 1024)})'),
                   Slider(
@@ -703,9 +734,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                       _chequearGlobal();
                     },
                   ),
-                  const Text('Indexar carpeta',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
+                  _seccionTitulo('Índice', Icons.folder_open_rounded),
                   campoTexto(_indiceCtrl, 'clave del ÍNDICE (propia)',
                       oculto: true),
                   const SizedBox(height: 6),
@@ -740,7 +769,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                   Text(_cacheResumen.isEmpty
                       ? 'Sin medición todavía'
                       : _cacheResumen),
-                  const Divider(height: 12),
+                  _seccionTitulo('Administración', Icons.admin_panel_settings_outlined),
                 ],
               ),
             ),
@@ -909,9 +938,6 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
       return ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          const Text('Moldes (tocá la carpeta para abrir)',
-              style: TextStyle(fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
           _campoBusquedaMoldes(),
           const SizedBox(height: 6),
           _carpetasMoldes(),
@@ -984,9 +1010,6 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
       return ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          const Text('Moldes (tocá la carpeta para abrir)',
-              style: TextStyle(fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
           _campoBusquedaMoldes(),
           const SizedBox(height: 6),
           _carpetasMoldes(),
