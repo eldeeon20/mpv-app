@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app/paleta.dart';
 import '../services/mediablock_p2p.dart';
@@ -124,6 +125,13 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     if (mounted) setState(() => _ocupado = false);
   }
 
+  Future<void> _copiar(String texto) async {
+    await Clipboard.setData(ClipboardData(text: texto));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Copiado: $texto')));
+  }
+
   Future<void> _desconectar() async {
     await _p2p.cerrar();
     if (!mounted) return;
@@ -160,11 +168,20 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         const SizedBox(height: 8),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final e in _estados.entries)
-            Chip(
-              label: Text('${e.key}: ${e.value}',
-                  style: const TextStyle(fontSize: 10)),
-              visualDensity: VisualDensity.compact,
-            ),
+            if (e.key == 'lan' || e.key == 'wan')
+              ActionChip(
+                avatar: const Icon(Icons.copy_rounded, size: 14),
+                label: Text('${e.key}: ${e.value}',
+                    style: const TextStyle(fontSize: 10)),
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _copiar('${e.value}'),
+              )
+            else
+              Chip(
+                label: Text('${e.key}: ${e.value}',
+                    style: const TextStyle(fontSize: 10)),
+                visualDensity: VisualDensity.compact,
+              ),
         ]),
         const SizedBox(height: 12),
         if (!_conectado) ...[
