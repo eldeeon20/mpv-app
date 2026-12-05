@@ -28,6 +28,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   String? _aviso;
   bool _conectado = false;
   bool _autenticado = false;
+  bool _esperandoAuth = false;
   bool _ocupado = false;
   List<Map<String, dynamic>> _archivos = [];
 
@@ -54,8 +55,14 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     if (msg is! String) return;
     try {
       final m = jsonDecode(msg) as Map<String, dynamic>;
-      if (m['ok'] == true && !_autenticado) {
-        setState(() => _autenticado = true);
+      if (m['ok'] == true && _esperandoAuth) {
+        setState(() {
+          _esperandoAuth = false;
+          _autenticado = true;
+          _aviso = null;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('PIN correcto: autenticado')));
       }
       if (m['files'] is List) {
         setState(() => _archivos = [
@@ -64,7 +71,10 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
             ]);
       }
       if (m['error'] != null) {
-        setState(() => _aviso = '${m['error']}');
+        setState(() {
+          _esperandoAuth = false;
+          _aviso = '${m['error']}';
+        });
       }
     } catch (_) {}
   }
@@ -143,6 +153,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   }
 
   void _autenticar() {
+    setState(() => _esperandoAuth = true);
     _p2p.enviar({'op': 'auth', 'pin': _pinCtrl.text.trim()});
   }
 
@@ -228,11 +239,20 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           ]),
         ] else ...[
           Row(children: [
-            const Icon(Icons.check_circle, color: Colors.green, size: 18),
+            Icon(
+                _p2p.conectado
+                    ? Icons.check_circle
+                    : Icons.hourglass_top_rounded,
+                color: _p2p.conectado ? Colors.green : Colors.orange,
+                size: 18),
             const SizedBox(width: 6),
-            Text('Conectado (WebSocket)',
-                style: TextStyle(color: Paleta.suave(context))),
-            const Spacer(),
+            Expanded(
+              child: Text(
+                  _p2p.conectado
+                      ? 'Servidor conectado'
+                      : 'Esperando que el servidor se conecte…',
+                  style: TextStyle(color: Paleta.suave(context))),
+            ),
             TextButton(
               onPressed: _desconectar,
               child: const Text('Desconectar'),
@@ -254,7 +274,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
             ),
             const SizedBox(width: 8),
             FilledButton(
-              onPressed: _autenticado ? null : _autenticar,
+              onPressed:
+                  _autenticado || !_p2p.conectado ? null : _autenticar,
               child: Text(_autenticado ? 'OK' : 'Entrar'),
             ),
           ]),
