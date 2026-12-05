@@ -29,6 +29,14 @@ subprojects { p ->
             p.android.compileOptions.targetCompatibility =
                 JavaVersion.VERSION_17
         } catch (_) {}
+        // Algunos plugins (flutter_webrtc) reconfiguran Java a 1.8
+        // después; a nivel de tarea gana 17 sobre su default.
+        try {
+            p.tasks.withType(JavaCompile).configureEach { t ->
+                t.sourceCompatibility = JavaVersion.VERSION_17.toString()
+                t.targetCompatibility = JavaVersion.VERSION_17.toString()
+            }
+        } catch (_) {}
         try {
             p.tasks.withType(
                 org.jetbrains.kotlin.gradle.tasks.KotlinCompile
