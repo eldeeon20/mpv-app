@@ -18,6 +18,12 @@ class MediaBlockP2P {
   final _estados = StreamController<Map<String, String>>.broadcast();
   String _estado = 'desconectado';
 
+  // Respuestas del protocolo que esperan un Future (put/get).
+  final _pendientes = <String, Completer<void>>{};
+  IOSink? _bajada;
+  int _bajadaFalta = -1;
+  Completer<void>? _bajadaFin;
+
   Stream<dynamic> get mensajes => _mensajes.stream;
   Stream<Map<String, String>> get estados => _estados.stream;
   Map<String, String> get estadosActuales => {'ws': _estado};
@@ -63,17 +69,58 @@ class MediaBlockP2P {
     ws.listen(
       (m) {
         if (m is List<int>) {
-          _mensajes.add(Uint8List.fromList(m));
-        } else {
-          _mensajes.add('$m');
+          _alBinario(Uint8List.fromList(m));
+          return;
         }
+        final texto = '$m';
+        try {
+          final json = jsonDecode(texto) as Map<String, dynamic>;
+          final op = '${json['op'] ?? ''}';
+          if (op == 'get_ready') {
+            _bajadaFalta = (json['length'] as num?)?.toInt() ?? 0;
+            if (_bajadaFalta == 0) _terminarBajada();
+          }
+          final pendiente = _pendientes.remove(op);
+          pendiente?.complete();
+        } catch (_) {}
+        _mensajes.add(texto);
       },
       onDone: () {
         _ws = null;
+        if (_bajadaFin != null && !_bajadaFin!.isCompleted) {
+          _bajadaFin!.completeError(StateError('conexión cerrada'));
+        }
+        unawaited(_bajada?.close());
+        _bajada = null;
+        for (final c in _pendientes.values) {
+          if (!c.isCompleted) c.completeError(StateError('conexión cerrada'));
+        }
+        _pendientes.clear();
         _emitir('cerrado');
       },
       onError: (e) => _emitir('error: $e'),
     );
+  }
+
+  void _alBinario(Uint8List datos) {
+    final bajada = _bajada;
+    if (bajada != null) {
+      bajada.add(datos);
+      if (_bajadaFalta > 0) {
+        _bajadaFalta -= datos.length;
+        if (_bajadaFalta <= 0) _terminarBajada();
+      }
+      return;
+    }
+    _mensajes.add(datos);
+  }
+
+  void _terminarBajada() {
+    unawaited(_bajada?.close());
+    _bajada = null;
+    if (_bajadaFin != null && !_bajadaFin!.isCompleted) {
+      _bajadaFin!.complete();
+    }
   }
 
   void enviar(Map<String, Object?> comando) {
@@ -82,6 +129,42 @@ class MediaBlockP2P {
 
   void enviarBinario(Uint8List datos) {
     _ws?.add(datos);
+  }
+
+  /// Sube un archivo con el protocolo put (nombre remoto + contenido
+  /// en streaming). Espera put_ready y put_ok del servidor.
+  Future<void> subirArchivo(String nombre, File archivo) async {
+    final tam = await archivo.length();
+    final listo = Completer<void>();
+    final fin = Completer<void>();
+    _pendientes['put_ready'] = listo;
+    _pendientes['put_ok'] = fin;
+    enviar({'op': 'put', 'name': nombre, 'size': tam});
+    await listo.future.timeout(const Duration(seconds: 30));
+    await for (final trozo in archivo.openRead()) {
+      enviarBinario(
+          trozo is Uint8List ? trozo : Uint8List.fromList(trozo));
+    }
+    await fin.future.timeout(const Duration(minutes: 10));
+  }
+
+  /// Baja [largo] bytes desde [inicio] del archivo remoto a [destino].
+  /// largo null = hasta el final (lo decide el servidor).
+  Future<void> bajarArchivo(String nombre, File destino,
+      {int inicio = 0, int? largo}) async {
+    final listo = Completer<void>();
+    _bajadaFin = Completer<void>();
+    _bajada = destino.openWrite();
+    _bajadaFalta = -1;
+    _pendientes['get_ready'] = listo;
+    enviar({
+      'op': 'get',
+      'name': nombre,
+      'start': inicio,
+      'length': largo ?? 0,
+    });
+    await listo.future.timeout(const Duration(seconds: 30));
+    await _bajadaFin!.future.timeout(const Duration(minutes: 10));
   }
 
   Future<void> cerrar() async {

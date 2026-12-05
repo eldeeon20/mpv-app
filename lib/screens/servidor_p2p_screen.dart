@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../app/paleta.dart';
 import '../services/mediablock_p2p.dart';
@@ -21,6 +24,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _urlCtrl = TextEditingController();
   final _puertoCtrl = TextEditingController(text: '9999');
   final _pinCtrl = TextEditingController();
+  final _nombreCtrl = TextEditingController();
   StreamSubscription<dynamic>? _sub;
   StreamSubscription<Map<String, String>>? _subEstados;
   Map<String, String> _estados = {'ws': 'desconectado'};
@@ -48,6 +52,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _urlCtrl.dispose();
     _puertoCtrl.dispose();
     _pinCtrl.dispose();
+    _nombreCtrl.dispose();
     super.dispose();
   }
 
@@ -133,6 +138,44 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       if (mounted) setState(() => _aviso = 'ERROR: $e');
     }
     if (mounted) setState(() => _ocupado = false);
+  }
+
+  /// Manda archivos locales al servidor (put por nombre remoto).
+  Future<void> _enviarArchivos() async {
+    final res = await FilePicker.platform.pickFiles(allowMultiple: true);
+    if (res == null || res.files.isEmpty) return;
+    final base = _nombreCtrl.text.trim();
+    for (final f in res.files) {
+      final ruta = f.path;
+      if (ruta == null) continue;
+      final nombre = base.isEmpty ? f.name : base;
+      setState(() => _aviso = 'Enviando ${f.name} como $nombre…');
+      try {
+        await _p2p.subirArchivo(nombre, File(ruta));
+        if (mounted) setState(() => _aviso = 'Enviado: $nombre');
+      } catch (e) {
+        if (mounted) setState(() => _aviso = 'ERROR enviando: $e');
+      }
+    }
+    _listar();
+  }
+
+  /// Trae un archivo remoto a Documentos.
+  Future<void> _traerArchivo() async {
+    final nombre = _nombreCtrl.text.trim();
+    if (nombre.isEmpty) {
+      setState(() => _aviso = 'escribí el nombre remoto a traer');
+      return;
+    }
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final destino = File('${dir.path}/$nombre');
+      setState(() => _aviso = 'Trayendo $nombre…');
+      await _p2p.bajarArchivo(nombre, destino);
+      if (mounted) setState(() => _aviso = 'Guardado en ${destino.path}');
+    } catch (e) {
+      if (mounted) setState(() => _aviso = 'ERROR trayendo: $e');
+    }
   }
 
   Future<void> _copiar(String texto) async {
@@ -311,6 +354,29 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                 ),
               ),
             ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _nombreCtrl,
+            style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+            decoration: const InputDecoration(
+              labelText: 'Nombre remoto (ej. hash.mld)',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.tonalIcon(
+              onPressed: _autenticado ? _enviarArchivos : null,
+              icon: const Icon(Icons.upload_file_rounded, size: 18),
+              label: const Text('Enviar archivo(s)'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _autenticado ? _traerArchivo : null,
+              icon: const Icon(Icons.download_rounded, size: 18),
+              label: const Text('Traer'),
+            ),
+          ]),
         ],
         if (_aviso != null) ...[
           const SizedBox(height: 10),
