@@ -181,9 +181,7 @@ class ShakeXorMolde {
           offset is! int ||
           length is! int ||
           index < 0 ||
-          // El offset real manda: si el manifiesto viejo dice saltInline
-          // pero el primer archivo arranca en la cabecera, es válido.
-          offset < headerLength ||
+          offset < headerLength + (saltInline ? saltLength : 0) ||
           length < 0 ||
           hash is! String ||
           !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
