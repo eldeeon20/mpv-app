@@ -1711,7 +1711,12 @@ class CreateMoldeSql {
           ),
         );
 
-    if (paquetes.length < 2) return parte(desde, hasta, paquetes);
+    // v3 es UN flujo SHAKE continuo: el segundo isolate tendría que
+    // regenerar desde el principio para posicionarse (más lento, no más
+    // rápido). Solo v4 tiene bloques independientes y se parte.
+    if (paquetes.length < 2 || modo != ShakeXorMolde.marker) {
+      return parte(desde, hasta, paquetes);
+    }
     final mitad = paquetes.length ~/ 2;
     final a = paquetes.sublist(0, mitad);
     final b = paquetes.sublist(mitad);
