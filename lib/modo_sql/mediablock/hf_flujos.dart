@@ -974,7 +974,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
       if (cuenta == null) {
         throw StateError('no hay cuenta de Kaggle (agregala en Cuentas)');
       }
-      final cred = (username: cuenta.destination, key: cuenta.secret);
+      final cred = (username: cuenta.destino, key: cuenta.token);
       final yaSubidos = await Indice.kaggleSubidos(pass);
       for (final nombre in nombres) {
         try {

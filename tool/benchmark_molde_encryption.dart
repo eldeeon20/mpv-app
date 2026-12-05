@@ -106,7 +106,6 @@ Future<Stopwatch> _encryptMode({
     await Duro.cifrarArchivoADiscoHilo(
       claveArchivo: key,
       passphrase: 'benchmark-only password',
-      sal: ShakeXorMolde.salDesdeHex(salt),
       fileIndex: i,
       trozoClaro: Duro.trozoClaro,
       origen: source.path,
