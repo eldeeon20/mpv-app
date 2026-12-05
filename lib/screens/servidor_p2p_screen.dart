@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../app/paleta.dart';
 import '../services/mediablock_p2p.dart';
+import '../services/upnp.dart';
 
 /// Enchufe: conecta por WebRTC con el servidor ciego de bloques.
 class ServidorP2PScreen extends StatefulWidget {
@@ -94,6 +95,24 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       }
       await _p2p.escuchar(puerto);
       if (mounted) setState(() => _conectado = true);
+      // Si el router soporta UPnP, abre el puerto solo.
+      try {
+        final ext = await Upnp.abrirPuerto(puerto);
+        if (!mounted) return;
+        if (ext == null) {
+          setState(() =>
+              _aviso = 'UPnP no disponible: abrí el puerto $puerto a mano');
+        } else {
+          setState(() => _estados = {
+                ..._estados,
+                'wan': 'ws://${ext.ip}:${ext.puerto}/ws',
+              });
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() => _aviso = 'UPnP falló ($e): abrí el puerto a mano');
+        }
+      }
     } catch (e) {
       if (mounted) setState(() => _aviso = 'ERROR: $e');
     }
