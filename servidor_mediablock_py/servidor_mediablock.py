@@ -35,7 +35,20 @@ import json
 import re
 from pathlib import Path
 
-from aiortc import RTCPeerConnection, RTCSessionDescription
+from aiortc import (
+    RTCConfiguration,
+    RTCIceServer,
+    RTCPeerConnection,
+    RTCSessionDescription,
+)
+
+# STUN públicos: sin esto el servidor solo junta candidatos host y no
+# hay conexión entre redes distintas (para NAT duro haría falta TURN).
+STUN = [
+    "stun:stun.l.google.com:19302",
+    "stun:stun1.l.google.com:19302",
+    "stun:stun.cloudflare.com:3478",
+]
 
 NOMBRE_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
 MAX_INTENTOS_PIN = 5
@@ -210,7 +223,8 @@ def de_base64(texto: str) -> dict:
 
 async def sesion_cli(almacen: Almacen, pin: str):
     """Señalización manual: oferta en base64 por consola, respuesta igual."""
-    pc = RTCPeerConnection()
+    pc = RTCPeerConnection(RTCConfiguration(
+        iceServers=[RTCIceServer(urls=STUN)]))
     canal = pc.createDataChannel("mediablock")
     sesion = Sesion(canal, almacen, pin)
 
