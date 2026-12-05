@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'paleta.dart';
 import '../modo_sql/mediablock_screen.dart';
+import '../screens/servidor_p2p_screen.dart';
 
 /// Inicio de la app: almacenamiento de MediaBlock y sus previas.
 class HomePage extends StatefulWidget {
@@ -94,6 +95,19 @@ class _HomePageState extends State<HomePage> {
                 title: const Text('Cuentas y servidores'),
                 subtitle: const Text('Telegram Bot · Hugging Face · TDLib'),
                 onTap: () => _navigate(5),
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+                leading: const Icon(Icons.dns_rounded),
+                title: const Text('Mi servidor de bloques'),
+                subtitle: const Text('WebRTC · PIN · sin llave'),
+                onTap: () {
+                  final nav = Navigator.of(context);
+                  nav.pop();
+                  nav.push(MaterialPageRoute(
+                      builder: (_) => const ServidorP2PScreen()));
+                },
               ),
               const Divider(indent: 16, endIndent: 16),
               ListTile(
