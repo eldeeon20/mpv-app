@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../app/paleta.dart';
 import '../services/mediablock_p2p.dart';
@@ -17,17 +16,12 @@ class ServidorP2PScreen extends StatefulWidget {
 
 class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _p2p = MediaBlockP2P.instancia;
-  final _ofertaCtrl = TextEditingController();
+  final _urlCtrl = TextEditingController();
   final _pinCtrl = TextEditingController();
   StreamSubscription<dynamic>? _sub;
   StreamSubscription<Map<String, String>>? _subEstados;
-  Map<String, String> _estados = {
-    'ice': 'nuevo',
-    'pc': 'nuevo',
-    'canal': 'nuevo',
-  };
+  Map<String, String> _estados = {'ws': 'desconectado'};
 
-  String? _respuesta;
   String? _aviso;
   bool _conectado = false;
   bool _autenticado = false;
@@ -47,7 +41,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   void dispose() {
     _sub?.cancel();
     _subEstados?.cancel();
-    _ofertaCtrl.dispose();
+    _urlCtrl.dispose();
     _pinCtrl.dispose();
     super.dispose();
   }
@@ -75,24 +69,23 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     setState(() {
       _ocupado = true;
       _aviso = null;
-      _respuesta = null;
     });
     try {
-      _respuesta = await _p2p.aceptarOfertaBase64(_ofertaCtrl.text);
+      await _p2p.conectar(_urlCtrl.text);
+      if (mounted) setState(() => _conectado = true);
     } catch (e) {
-      _aviso = 'ERROR: $e';
+      if (mounted) setState(() => _aviso = 'ERROR: $e');
     }
     if (mounted) setState(() => _ocupado = false);
   }
 
-  Future<void> _esperarCanal() async {
-    setState(() => _ocupado = true);
-    final ok = await _p2p.esperarCanal();
+  Future<void> _desconectar() async {
+    await _p2p.cerrar();
     if (!mounted) return;
     setState(() {
-      _ocupado = false;
-      _conectado = ok;
-      _aviso = ok ? null : 'El canal no abrió (¿pegaste la respuesta?)';
+      _conectado = false;
+      _autenticado = false;
+      _archivos = [];
     });
   }
 
@@ -109,22 +102,14 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     Future<void>.delayed(const Duration(milliseconds: 400), _listar);
   }
 
-  Future<void> _copiar(String texto) async {
-    await Clipboard.setData(ClipboardData(text: texto));
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Respuesta copiada')));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Mi servidor de bloques')),
       body: ListView(padding: const EdgeInsets.all(14), children: [
         Text(
-          'Servidor ciego propio por WebRTC. No tiene llave: solo guarda, '
-          'lista y borra bloques. Se autentica con el PIN del servidor.',
+          'Servidor ciego propio por WebSocket (TCP). No tiene llave: solo '
+          'guarda, lista y borra bloques. Se autentica con el PIN del servidor.',
           style: TextStyle(fontSize: 12, color: Paleta.suave(context)),
         ),
         const SizedBox(height: 8),
@@ -138,60 +123,35 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         ]),
         const SizedBox(height: 12),
         if (!_conectado) ...[
-          const Text('1. Pegá la OFERTA del servidor (base64):',
+          const Text('URL del servidor:',
               style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           TextField(
-            controller: _ofertaCtrl,
-            maxLines: 5,
-            style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+            controller: _urlCtrl,
+            keyboardType: TextInputType.url,
+            style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
             decoration: const InputDecoration(
-              hintText: 'oferta base64…',
+              hintText: 'ws://192.168.1.50:8765/ws',
               border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 8),
           FilledButton.icon(
             onPressed: _ocupado ? null : _conectar,
-            icon: const Icon(Icons.link_rounded),
-            label: const Text('Generar respuesta'),
+            icon: const Icon(Icons.wifi_rounded),
+            label: const Text('Conectar'),
           ),
-          if (_respuesta != null) ...[
-            const SizedBox(height: 12),
-            const Text('2. Pegá esta RESPUESTA en el servidor:',
-                style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Paleta.acentoSuave(context),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: SelectableText(
-                _respuesta!,
-                style: const TextStyle(
-                    fontSize: 10, fontFamily: 'monospace'),
-              ),
-            ),
-            const SizedBox(height: 6),
-            OutlinedButton.icon(
-              onPressed: () => _copiar(_respuesta!),
-              icon: const Icon(Icons.copy_rounded, size: 16),
-              label: const Text('Copiar respuesta'),
-            ),
-            const SizedBox(height: 8),
-            FilledButton.tonalIcon(
-              onPressed: _ocupado ? null : _esperarCanal,
-              icon: const Icon(Icons.wifi_tethering_rounded),
-              label: const Text('Ya la pegué: conectar'),
-            ),
-          ],
         ] else ...[
           Row(children: [
             const Icon(Icons.check_circle, color: Colors.green, size: 18),
             const SizedBox(width: 6),
-            Text('Canal WebRTC conectado',
+            Text('Conectado (WebSocket)',
                 style: TextStyle(color: Paleta.suave(context))),
+            const Spacer(),
+            TextButton(
+              onPressed: _desconectar,
+              child: const Text('Desconectar'),
+            ),
           ]),
           const SizedBox(height: 10),
           Row(children: [

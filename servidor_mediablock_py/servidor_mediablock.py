@@ -1,4 +1,4 @@
-"""Servidor ciego de MediaBlock por WebRTC (solo gestor).
+"""Servidor ciego de MediaBlock por WebSocket (TCP).
 
 Guarda, lista, entrega por rangos y borra blobs (.mld / .db) por nombre,
 SIN llave y SIN poder leer el contenido: para este proceso son bytes
@@ -8,17 +8,11 @@ Uso:
 
     python servidor_mediablock.py --pin 4821 --carpeta ./datos
 
-La app se conecta por WebRTC (data channel). Señalización manual, sin
-servicios externos: el script imprime SU OFERTA en base64 por consola y
-espera que pegues la RESPUESTA de la app, también en base64:
+La app se conecta a ws://<host>:<puerto>/ws (TCP, sin UDP ni WebRTC).
+Protocolo del WebSocket (texto = JSON; binario = datos de la operación
+activa):
 
-    OFERTA   = base64({"sdp": ..., "type": "offer"})
-    RESPUESTA= base64({"sdp": ..., "type": "answer"})
-
-Protocolo del data channel (mensajes de texto = JSON; binario = datos
-de la operación activa):
-
-    {"op":"auth","pin":"4821"}          -> {"ok":true} | cierra la conexión
+    {"op":"auth","pin":"4821"}          -> {"ok":true} | cierra
     {"op":"list"}                      -> {"ok":true,"files":[{name,size,mtime}]}
     {"op":"stat","name":"abc.mld"}      -> {"ok":true,"size":N}
     {"op":"put","name":"abc.mld","size":N}  -> {"op":"put_ready"}
@@ -30,25 +24,11 @@ de la operación activa):
 
 import argparse
 import asyncio
-import base64
 import json
 import re
 from pathlib import Path
 
-from aiortc import (
-    RTCConfiguration,
-    RTCIceServer,
-    RTCPeerConnection,
-    RTCSessionDescription,
-)
-
-# STUN públicos: sin esto el servidor solo junta candidatos host y no
-# hay conexión entre redes distintas (para NAT duro haría falta TURN).
-STUN = [
-    "stun:stun.l.google.com:19302",
-    "stun:stun1.l.google.com:19302",
-    "stun:stun.cloudflare.com:3478",
-]
+from aiohttp import WSMsgType, web
 
 NOMBRE_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
 MAX_INTENTOS_PIN = 5
@@ -122,37 +102,36 @@ class Escritor:
 
 
 class Sesion:
-    """Una conexión WebRTC autenticada con su estado de operación."""
+    """Una conexión WebSocket autenticada con su estado de operación."""
 
-    def __init__(self, canal, almacen: Almacen, pin: str):
-        self.canal = canal
+    def __init__(self, ws, almacen: Almacen, pin: str):
+        self.ws = ws
         self.almacen = almacen
         self.pin = pin
         self.autenticado = False
         self.intentos = 0
         self.escritor = None
-        self.lectura = None  # bytes pendientes de enviar de un get
 
-    def enviar_json(self, obj):
-        self.canal.send(json.dumps(obj))
+    async def enviar_json(self, obj):
+        await self.ws.send_str(json.dumps(obj))
 
     async def enviar_binario(self, datos: bytes):
         for i in range(0, len(datos), TAM_CHUNK):
-            self.canal.send(datos[i:i + TAM_CHUNK])
+            await self.ws.send_bytes(datos[i:i + TAM_CHUNK])
 
-    async def al_mensaje(self, mensaje):
-        if isinstance(mensaje, bytes):
-            await self.al_binario(mensaje)
-            return
-        try:
-            cmd = json.loads(mensaje)
-        except json.JSONDecodeError:
-            self.enviar_json({"ok": False, "error": "json inválido"})
-            return
-        try:
-            await self.al_comando(cmd)
-        except Exception as e:  # el server no se cae por un pedido malo
-            self.enviar_json({"ok": False, "error": str(e)})
+    async def al_mensaje(self, msg):
+        if msg.type == WSMsgType.BINARY:
+            await self.al_binario(msg.data)
+        elif msg.type == WSMsgType.TEXT:
+            try:
+                cmd = json.loads(msg.data)
+            except json.JSONDecodeError:
+                await self.enviar_json({"ok": False, "error": "json inválido"})
+                return
+            try:
+                await self.al_comando(cmd)
+            except Exception as e:  # un pedido malo no tumba el server
+                await self.enviar_json({"ok": False, "error": str(e)})
 
     async def al_binario(self, datos: bytes):
         if self.escritor is not None:
@@ -160,110 +139,74 @@ class Sesion:
             if self.escritor.escrito >= self.escritor.tamano:
                 ok = self.escritor.cerrar()
                 self.escritor = None
-                self.enviar_json({"op": "put_ok" if ok else "put_error"})
-        elif self.lectura is not None:
-            # Datos binarios del cliente inesperados en un get.
-            self.lectura = None
+                await self.enviar_json(
+                    {"op": "put_ok" if ok else "put_error"})
         else:
-            self.enviar_json({"ok": False, "error": "binario inesperado"})
+            await self.enviar_json({"ok": False, "error": "binario inesperado"})
 
     async def al_comando(self, cmd: dict):
         op = cmd.get("op")
         if op == "auth":
             if str(cmd.get("pin", "")) == self.pin:
                 self.autenticado = True
-                self.enviar_json({"ok": True})
+                await self.enviar_json({"ok": True})
             else:
                 self.intentos += 1
-                self.enviar_json({"ok": False, "error": "PIN incorrecto"})
+                await self.enviar_json(
+                    {"ok": False, "error": "PIN incorrecto"})
                 if self.intentos >= MAX_INTENTOS_PIN:
-                    await self.canal.close()
+                    await self.ws.close()
             return
         if not self.autenticado:
-            self.enviar_json({"ok": False, "error": "no autenticado"})
+            await self.enviar_json({"ok": False, "error": "no autenticado"})
             return
 
         if op == "list":
-            self.enviar_json({"ok": True, "files": self.almacen.listar()})
+            await self.enviar_json(
+                {"ok": True, "files": self.almacen.listar()})
         elif op == "stat":
-            self.enviar_json(
+            await self.enviar_json(
                 {"ok": True, "size": self.almacen.tamano(cmd["name"])})
         elif op == "put":
             self.escritor = self.almacen.abrir_escritura(
                 cmd["name"], int(cmd["size"]))
-            self.enviar_json({"op": "put_ready"})
+            await self.enviar_json({"op": "put_ready"})
         elif op == "get":
             datos = self.almacen.leer(
                 cmd["name"], int(cmd.get("start", 0)),
                 int(cmd.get("length", 0)))
-            self.enviar_json({"op": "get_ready", "length": len(datos)})
+            await self.enviar_json(
+                {"op": "get_ready", "length": len(datos)})
             await self.enviar_binario(datos)
         elif op == "del":
             self.almacen.borrar(cmd["name"])
-            self.enviar_json({"ok": True})
+            await self.enviar_json({"ok": True})
         else:
-            self.enviar_json({"ok": False, "error": f"op desconocida: {op}"})
+            await self.enviar_json(
+                {"ok": False, "error": f"op desconocida: {op}"})
 
 
-async def esperar_ice(pc):
-    """Espera a juntar candidatos ICE para mandar el SDP completo."""
-    for _ in range(150):
-        if pc.iceGatheringState == "complete":
-            return
-        await asyncio.sleep(0.1)
+async def servidor(almacen: Almacen, pin: str, puerto: int):
+    async def ws_handler(request):
+        ws = web.WebSocketResponse(max_msg_size=0)
+        await ws.prepare(request)
+        print("[ws] cliente conectado", flush=True)
+        sesion = Sesion(ws, almacen, pin)
+        async for msg in ws:
+            await sesion.al_mensaje(msg)
+        if sesion.escritor is not None:
+            sesion.escritor.abortar()
+        print("[ws] cliente desconectado", flush=True)
+        return ws
 
-
-def a_base64(obj: dict) -> str:
-    return base64.b64encode(json.dumps(obj).encode()).decode()
-
-
-def de_base64(texto: str) -> dict:
-    return json.loads(base64.b64decode(texto.strip()).decode())
-
-
-async def sesion_cli(almacen: Almacen, pin: str):
-    """Señalización manual: oferta en base64 por consola, respuesta igual."""
-    pc = RTCPeerConnection(RTCConfiguration(
-        iceServers=[RTCIceServer(urls=STUN)]))
-    canal = pc.createDataChannel("mediablock")
-    sesion = Sesion(canal, almacen, pin)
-
-    @canal.on("message")
-    def al_mensaje(mensaje):
-        asyncio.ensure_future(sesion.al_mensaje(mensaje))
-
-    @canal.on("open")
-    def al_abrir():
-        print("[canal] abierto", flush=True)
-
-    @canal.on("close")
-    def al_cerrar():
-        print("[canal] cerrado", flush=True)
-
-    @pc.on("iceconnectionstatechange")
-    async def al_ice():
-        print(f"[ice] {pc.iceConnectionState}", flush=True)
-
-    @pc.on("connectionstatechange")
-    async def al_estado():
-        print(f"[pc] {pc.connectionState}", flush=True)
-        if pc.connectionState in ("failed", "closed"):
-            if sesion.escritor is not None:
-                sesion.escritor.abortar()
-            await pc.close()
-
-    oferta = await pc.createOffer()
-    await pc.setLocalDescription(oferta)
-    await esperar_ice(pc)
-    print("\n=== OFERTA (pegala en la app) ===", flush=True)
-    print(a_base64({"sdp": pc.localDescription.sdp,
-                    "type": pc.localDescription.type}), flush=True)
-    respuesta_b64 = await asyncio.to_thread(
-        input, "\n=== RESPUESTA de la app (base64) + Enter: ")
-    respuesta = de_base64(respuesta_b64)
-    await pc.setRemoteDescription(RTCSessionDescription(
-        sdp=respuesta["sdp"], type=respuesta["type"]))
-    print("conectando... (Ctrl+C para salir)", flush=True)
+    app = web.Application()
+    app.router.add_get("/ws", ws_handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", puerto)
+    await site.start()
+    print(f"escuchando en ws://0.0.0.0:{puerto}/ws "
+          f"(PIN de {len(pin)} dígitos)", flush=True)
     await asyncio.Event().wait()
 
 
@@ -272,11 +215,11 @@ def main():
     ap.add_argument("--pin", required=True, help="PIN de conexión")
     ap.add_argument("--carpeta", default="./datos",
                     help="carpeta donde guarda los blobs")
+    ap.add_argument("--puerto", type=int, default=8765)
     args = ap.parse_args()
-
     almacen = Almacen(Path(args.carpeta))
     try:
-        asyncio.run(sesion_cli(almacen, args.pin))
+        asyncio.run(servidor(almacen, args.pin, args.puerto))
     except KeyboardInterrupt:
         pass
 
