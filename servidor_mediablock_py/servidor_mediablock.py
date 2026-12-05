@@ -28,6 +28,7 @@ import json
 import re
 from pathlib import Path
 
+import aiohttp
 from aiohttp import WSMsgType, web
 
 NOMBRE_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
@@ -186,6 +187,23 @@ class Sesion:
                 {"ok": False, "error": f"op desconocida: {op}"})
 
 
+async def conectar(url: str, almacen: Almacen, pin: str):
+    """Modo inverso: la VM sale y se conecta al WebSocket de la app.
+
+    Útil cuando el servidor no tiene puerto entrante (solo salida TCP).
+    El protocolo es el mismo; la app manda los comandos.
+    """
+    async with aiohttp.ClientSession() as sesion_http:
+        async with sesion_http.ws_connect(url) as ws:
+            print(f"[ws] conectado a {url}", flush=True)
+            sesion = Sesion(ws, almacen, pin)
+            async for msg in ws:
+                await sesion.al_mensaje(msg)
+            if sesion.escritor is not None:
+                sesion.escritor.abortar()
+            print("[ws] desconectado", flush=True)
+
+
 async def servidor(almacen: Almacen, pin: str, puerto: int):
     async def ws_handler(request):
         ws = web.WebSocketResponse(max_msg_size=0)
@@ -216,10 +234,16 @@ def main():
     ap.add_argument("--carpeta", default="./datos",
                     help="carpeta donde guarda los blobs")
     ap.add_argument("--puerto", type=int, default=8765)
+    ap.add_argument("--conectar", default=None,
+                    help="ws://ip-de-la-app:puerto/ws (modo inverso: "
+                         "la VM se conecta a la app; no escucha)")
     args = ap.parse_args()
     almacen = Almacen(Path(args.carpeta))
     try:
-        asyncio.run(servidor(almacen, args.pin, args.puerto))
+        if args.conectar:
+            asyncio.run(conectar(args.conectar, almacen, args.pin))
+        else:
+            asyncio.run(servidor(almacen, args.pin, args.puerto))
     except KeyboardInterrupt:
         pass
 

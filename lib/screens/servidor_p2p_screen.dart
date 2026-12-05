@@ -17,6 +17,7 @@ class ServidorP2PScreen extends StatefulWidget {
 class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _p2p = MediaBlockP2P.instancia;
   final _urlCtrl = TextEditingController();
+  final _puertoCtrl = TextEditingController(text: '9999');
   final _pinCtrl = TextEditingController();
   StreamSubscription<dynamic>? _sub;
   StreamSubscription<Map<String, String>>? _subEstados;
@@ -42,6 +43,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _sub?.cancel();
     _subEstados?.cancel();
     _urlCtrl.dispose();
+    _puertoCtrl.dispose();
     _pinCtrl.dispose();
     super.dispose();
   }
@@ -72,6 +74,25 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     });
     try {
       await _p2p.conectar(_urlCtrl.text);
+      if (mounted) setState(() => _conectado = true);
+    } catch (e) {
+      if (mounted) setState(() => _aviso = 'ERROR: $e');
+    }
+    if (mounted) setState(() => _ocupado = false);
+  }
+
+  /// Modo inverso: la app escucha y la VM (con salida TCP) se conecta.
+  Future<void> _escuchar() async {
+    setState(() {
+      _ocupado = true;
+      _aviso = null;
+    });
+    try {
+      final puerto = int.tryParse(_puertoCtrl.text.trim());
+      if (puerto == null || puerto <= 0 || puerto > 65535) {
+        throw 'puerto inválido';
+      }
+      await _p2p.escuchar(puerto);
       if (mounted) setState(() => _conectado = true);
     } catch (e) {
       if (mounted) setState(() => _aviso = 'ERROR: $e');
@@ -123,7 +144,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         ]),
         const SizedBox(height: 12),
         if (!_conectado) ...[
-          const Text('URL del servidor:',
+          const Text('Conectar a una URL (la app inicia):',
               style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           TextField(
@@ -131,16 +152,39 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
             keyboardType: TextInputType.url,
             style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
             decoration: const InputDecoration(
-              hintText: 'ws://192.168.1.50:8765/ws',
+              hintText: 'ws://192.168.1.50:9999/ws',
               border: OutlineInputBorder(),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           FilledButton.icon(
             onPressed: _ocupado ? null : _conectar,
             icon: const Icon(Icons.wifi_rounded),
             label: const Text('Conectar'),
           ),
+          const SizedBox(height: 14),
+          const Text('O escuchar y que la VM se conecte:',
+              style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _puertoCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Puerto para escuchar',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonalIcon(
+              onPressed: _ocupado ? null : _escuchar,
+              icon: const Icon(Icons.sensors_rounded),
+              label: const Text('Escuchar'),
+            ),
+          ]),
         ] else ...[
           Row(children: [
             const Icon(Icons.check_circle, color: Colors.green, size: 18),

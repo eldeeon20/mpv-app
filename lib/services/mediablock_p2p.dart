@@ -13,6 +13,7 @@ class MediaBlockP2P {
   static final instancia = MediaBlockP2P._();
 
   WebSocket? _ws;
+  HttpServer? _http;
   final _mensajes = StreamController<dynamic>.broadcast();
   final _estados = StreamController<Map<String, String>>.broadcast();
   String _estado = 'desconectado';
@@ -32,6 +33,31 @@ class MediaBlockP2P {
     await cerrar();
     _emitir('conectando');
     final ws = await WebSocket.connect(url.trim());
+    _escucharSocket(ws);
+  }
+
+  /// Modo inverso: la app escucha en [puerto] y el servidor (VM) se
+  /// conecta acá en `/ws`. Sirve cuando el servidor solo tiene salida.
+  /// Devuelve el puerto real.
+  Future<int> escuchar(int puerto) async {
+    await cerrar();
+    final server = await HttpServer.bind(InternetAddress.anyIPv4, puerto);
+    _http = server;
+    _emitir('escuchando en ${server.port}');
+    server.listen((req) async {
+      if (req.uri.path != '/ws' ||
+          !WebSocketTransformer.isUpgradeRequest(req)) {
+        req.response.statusCode = HttpStatus.notFound;
+        await req.response.close();
+        return;
+      }
+      final ws = await WebSocketTransformer.upgrade(req);
+      _escucharSocket(ws);
+    });
+    return server.port;
+  }
+
+  void _escucharSocket(WebSocket ws) {
     _ws = ws;
     _emitir('conectado');
     ws.listen(
@@ -60,9 +86,14 @@ class MediaBlockP2P {
 
   Future<void> cerrar() async {
     final ws = _ws;
+    final http = _http;
     _ws = null;
+    _http = null;
     try {
       await ws?.close();
+    } catch (_) {}
+    try {
+      await http?.close(force: true);
     } catch (_) {}
     _emitir('desconectado');
   }
