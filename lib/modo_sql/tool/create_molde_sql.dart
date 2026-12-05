@@ -1109,7 +1109,6 @@ class CreateMoldeSql {
           cache: cache,
           info: infoOk,
           filas: fichas,
-          claveArchivo: claveOk,
           log: log,
         ));
       } catch (e) {

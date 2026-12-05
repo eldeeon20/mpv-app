@@ -247,61 +247,6 @@ void main() {
     );
   });
 
-  test('stores the file directory and hashes in the encrypted mold manifest',
-      () async {
-    final directory = await Directory.systemTemp.createTemp('mldx_manifest_');
-    addTearDown(() => directory.delete(recursive: true));
-
-    final salt = Uint8List.fromList(
-      List<int>.generate(ShakeXorMolde.saltLength, (index) => index),
-    );
-    final key = Uint8List.fromList(List<int>.generate(64, (index) => index));
-    final fileHash = List<String>.filled(64, 'a').join();
-    final records = <Map<String, Object?>>[
-      {
-        'index': 0,
-        'name': 'carpeta/archivo.bin',
-        'offset': ShakeXorMolde.legacyHeaderLength,
-        'length': 3,
-        'sha256': fileHash,
-        'format': 'bin',
-      },
-    ];
-    final manifest = ShakeXorMolde.codificarManifiesto(
-      records,
-      formatVersion: ShakeXorMolde.legacyVersion,
-    );
-    final encrypted = ShakeXorMolde.xorManifest(
-      key: key,
-      salt: salt,
-      input: manifest,
-    );
-    final footer = ShakeXorMolde.codificarFooter(
-      key: key,
-      salt: salt,
-      manifestLength: encrypted.length,
-    );
-    final mold = File('${directory.path}/sample.mld');
-    await mold.writeAsBytes([
-      ...ShakeXorMolde.crearCabecera(
-        salt,
-        formatVersion: ShakeXorMolde.legacyVersion,
-      ),
-      1,
-      2,
-      3,
-      ...encrypted,
-      ...footer,
-    ]);
-
-    expect(
-        await ShakeXorMolde.leerManifiestoArchivo(
-          path: mold.path,
-          key: key,
-        ),
-        records);
-  });
-
   test('builds a two-file MLDX, reads its index and round-trips both TXT files',
       () async {
     final root = await Directory.systemTemp.createTemp('mldx_roundtrip_');
@@ -557,7 +502,7 @@ void main() {
     final changedMoldBytes = await File(moldInfo.ruta).readAsBytes();
     changedMoldBytes.setRange(
       ShakeXorMolde.magic.length + 1,
-      ShakeXorMolde.legacyHeaderLength,
+      ShakeXorMolde.magic.length + 1 + ShakeXorMolde.saltLength,
       changedSalt,
     );
     await File(changedMoldPath).writeAsBytes(changedMoldBytes);
@@ -586,147 +531,93 @@ void main() {
     );
   });
 
-  test('a different salt produces a different XOR stream', () {
+  test('a different salt produces a different XOR block', () {
     final key = Uint8List.fromList(List<int>.generate(64, (index) => index));
     final salt = ShakeXorMolde.nuevaSal();
     final plain = Uint8List.fromList([1, 2, 3, 4, 5]);
-    final encrypted = ShakeXorMolde.xorChunk(
+    final encrypted = ShakeXorMolde.xorIndexedBlock(
       key: key,
-      passphrase: 'pass molde',
       salt: salt,
       fileIndex: 7,
-      chunkIndex: 0,
+      blockIndex: 0,
+      passphrase: 'pass molde',
       input: plain,
     );
     final changedSalt = Uint8List.fromList(salt);
     changedSalt[0] ^= 0x80;
-    final wrong = ShakeXorMolde.xorChunk(
+    final wrong = ShakeXorMolde.xorIndexedBlock(
       key: key,
-      passphrase: 'pass molde',
       salt: changedSalt,
       fileIndex: 7,
-      chunkIndex: 0,
+      blockIndex: 0,
+      passphrase: 'pass molde',
       input: encrypted,
     );
 
     expect(wrong, isNot(equals(plain)));
   });
 
-  test('the mold passphrase is part of the continuous file stream seed', () {
+  test('la pass del molde entra en cada bloque', () {
     final key = Uint8List.fromList(List<int>.generate(64, (index) => index));
     final salt = ShakeXorMolde.nuevaSal();
     final plain = Uint8List.fromList([1, 2, 3, 4, 5]);
-    final encrypted = ShakeXorMolde.xorChunk(
+    final encrypted = ShakeXorMolde.xorIndexedBlock(
       key: key,
-      passphrase: 'correct mold pass',
       salt: salt,
       fileIndex: 7,
-      chunkIndex: 0,
+      blockIndex: 0,
+      passphrase: 'correct mold pass',
       input: plain,
     );
-    final wrongPass = ShakeXorMolde.xorChunk(
+    final wrongPass = ShakeXorMolde.xorIndexedBlock(
       key: key,
-      passphrase: 'different mold pass',
       salt: salt,
       fileIndex: 7,
-      chunkIndex: 0,
+      blockIndex: 0,
+      passphrase: 'different mold pass',
       input: encrypted,
     );
 
     expect(wrongPass, isNot(equals(plain)));
   });
 
-  test('each manifest file index selects a distinct XOR stream', () {
+  test('cada fileIndex selecciona un keystream distinto', () {
     final key = Uint8List.fromList(List<int>.generate(64, (index) => index));
     final salt = ShakeXorMolde.nuevaSal();
     final plain = Uint8List.fromList([1, 2, 3, 4, 5]);
-    final first = ShakeXorMolde.xorChunk(
+    final first = ShakeXorMolde.xorIndexedBlock(
       key: key,
-      passphrase: 'pass molde',
       salt: salt,
       fileIndex: 0,
-      chunkIndex: 0,
+      blockIndex: 0,
+      passphrase: 'pass molde',
       input: plain,
     );
-    final second = ShakeXorMolde.xorChunk(
+    final second = ShakeXorMolde.xorIndexedBlock(
       key: key,
-      passphrase: 'pass molde',
       salt: salt,
       fileIndex: 1,
-      chunkIndex: 0,
+      blockIndex: 0,
+      passphrase: 'pass molde',
       input: plain,
     );
 
     expect(first, isNot(equals(second)));
   });
 
-  test('keeps one SHAKE stream continuous across sixteen 64 KiB chunks', () {
+  test('no repite ninguno de dieciséis bloques SHAKE', () {
     const chunkSize = 64 * 1024;
-    const fileIndex = 7;
     final key = Uint8List.fromList(List<int>.generate(64, (index) => index));
     final salt = ShakeXorMolde.nuevaSal();
-    final clear =
-        Uint8List.fromList(List<int>.generate(16 * chunkSize, (i) => i % 251));
-    final oneOutput = ShakeXorMolde.iniciarFlujoArchivo(
-      key: key,
-      salt: salt,
-      fileIndex: fileIndex,
-      passphrase: 'pass molde',
-    ).xorNext(clear, chunkIndex: 0);
-
-    final stream = ShakeXorMolde.iniciarFlujoArchivo(
-      key: key,
-      salt: salt,
-      fileIndex: fileIndex,
-      passphrase: 'pass molde',
-    );
-    final encryptedChunks = BytesBuilder(copy: false);
-    var chunkIndex = 0;
-    for (var start = 0; start < clear.length; start += chunkSize) {
-      final end =
-          start + chunkSize < clear.length ? start + chunkSize : clear.length;
-      encryptedChunks.add(
-        stream.xorNext(
-          Uint8List.sublistView(clear, start, end),
-          chunkIndex: chunkIndex,
-        ),
-      );
-      chunkIndex++;
-    }
-
-    final joined = encryptedChunks.takeBytes();
-    expect(chunkIndex, 16);
-    expect(joined, oneOutput);
-    expect(
-      ShakeXorMolde.xorChunk(
-        key: key,
-        passphrase: 'pass molde',
-        salt: salt,
-        fileIndex: fileIndex,
-        chunkIndex: 1,
-        chunkSize: chunkSize,
-        input: Uint8List.sublistView(clear, chunkSize, chunkSize * 2),
-      ),
-      joined.sublist(chunkSize, chunkSize * 2),
-    );
-  });
-
-  test('does not repeat any of sixteen consecutive SHAKE output blocks', () {
-    const chunkSize = 64 * 1024;
-    const fileIndex = 7;
-    final key = Uint8List.fromList(List<int>.generate(64, (index) => index));
-    final salt = ShakeXorMolde.nuevaSal();
-    final stream = ShakeXorMolde.iniciarFlujoArchivo(
-      key: key,
-      salt: salt,
-      fileIndex: fileIndex,
-      passphrase: 'pass molde',
-    );
     final outputBlocks = <String>{};
     for (var index = 0; index < 16; index++) {
-      final output = stream.xorNext(
-        Uint8List(chunkSize),
-        chunkIndex: index,
+      final output = ShakeXorMolde.xorIndexedBlock(
+        key: key,
+        salt: salt,
+        fileIndex: 7,
+        blockIndex: index,
+        passphrase: 'pass molde',
+        input: Uint8List(chunkSize),
       );
       expect(
         outputBlocks.add(base64Encode(output)),

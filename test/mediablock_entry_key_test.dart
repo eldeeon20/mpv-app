@@ -2,42 +2,26 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:pr_app/modo_sql/media_server/duro.dart';
+import 'package:pr_app/modo_sql/media_server/shake_xor_molde.dart';
 
 void main() {
-  test('preview entries use the shared key and their manifest indexes',
-      () async {
+  test('mismo salt: fileIndex y blockIndex separan cada parte', () {
     final key = Uint8List.fromList(List.generate(64, (i) => i));
     final salt = Uint8List.fromList(List.generate(64, (i) => i ^ 0x55));
     final clear = Uint8List.fromList(List.generate(4096, (i) => i & 0xff));
-    final file = await Duro.cifrarTrozo(
-      claveArchivo: key,
-      passphrase: 'mold-password',
-      sal: salt,
-      indice: 0,
-      fileIndex: 0,
-      claro: clear,
-    );
-    final preview = await Duro.cifrarTrozo(
-      claveArchivo: key,
-      passphrase: 'mold-password',
-      sal: salt,
-      indice: 0,
-      fileIndex: 1,
-      claro: clear,
-    );
-
+    Uint8List cifrar(int file, int bloque) => ShakeXorMolde.xorIndexedBlock(
+          key: key,
+          salt: salt,
+          fileIndex: file,
+          blockIndex: bloque,
+          passphrase: 'mold-password',
+          input: clear,
+        );
+    final file = cifrar(0, 0);
+    final preview = cifrar(1, 0);
+    final otroBloque = cifrar(0, 1);
     expect(preview, isNot(equals(file)));
-    expect(
-      await Duro.descifrarTrozo(
-        claveArchivo: key,
-        passphrase: 'mold-password',
-        sal: salt,
-        indice: 0,
-        fileIndex: 1,
-        paquete: preview,
-      ),
-      equals(clear),
-    );
+    expect(otroBloque, isNot(equals(file)));
+    expect(cifrar(1, 0), equals(preview));
   });
 }
