@@ -15,7 +15,6 @@ class Duro {
 
   static const trozoClaro = 16 * 1024 * 1024;
   static const overhead = 0;
-  static const modoV3 = ShakeXorMolde.legacyMarker;
   static const modoV4 = ShakeXorMolde.marker;
   static const _pbkdf2Vueltas = 20000;
 
@@ -88,7 +87,6 @@ class Duro {
     required String origen,
     required String destino,
     required int tamanoEsperado,
-    String modo = modoV3,
     Uint8List? salArchivo,
     SendPort? progreso,
     bool escribirSal = true,
@@ -107,7 +105,6 @@ class Duro {
           'clave': claveArchivo,
           'passphrase': passphrase,
           'sal': sal,
-          'modo': modo,
           'salArchivo': salArchivo,
           'escribirSal': escribirSal,
           'fileIndex': fileIndex,
@@ -134,7 +131,6 @@ class Duro {
           'passphrase': passphrase,
           'sal': sal,
           'fileIndex': rango.fileIndex,
-          'modo': rango.modo,
           'archivo': rango.archivo,
           'desde': rango.desde,
           'hasta': rango.hasta,
@@ -227,46 +223,6 @@ class Duro {
         }));
   }
 
-  static Future<Uint8List> cifrarTrozo({
-    required Uint8List claveArchivo,
-    required String passphrase,
-    required Uint8List sal,
-    required int indice,
-    int chunkSize = trozoClaro,
-    int fileIndex = 0,
-    required Uint8List claro,
-  }) async {
-    return ShakeXorMolde.xorChunk(
-      key: claveArchivo,
-      passphrase: passphrase,
-      salt: sal,
-      fileIndex: fileIndex,
-      chunkIndex: indice,
-      chunkSize: chunkSize,
-      input: claro,
-    );
-  }
-
-  static Future<Uint8List> descifrarTrozo({
-    required Uint8List claveArchivo,
-    required String passphrase,
-    required Uint8List sal,
-    required int indice,
-    int chunkSize = trozoClaro,
-    int fileIndex = 0,
-    required Uint8List paquete,
-  }) async {
-    return ShakeXorMolde.xorChunk(
-      key: claveArchivo,
-      passphrase: passphrase,
-      salt: sal,
-      fileIndex: fileIndex,
-      chunkIndex: indice,
-      chunkSize: chunkSize,
-      input: paquete,
-    );
-  }
-
   static int claroDe(int indice, int tamano, int trozo) {
     final ini = indice * trozo;
     final resto = tamano - ini;
@@ -288,21 +244,6 @@ class Duro {
     required Uint8List sal,
     required RangoCrudo rango,
   }) async {
-    if (rango.modo != modoV3 && rango.modo != modoV4) {
-      throw StateError('mediablock: modo ${rango.modo} no soportado');
-    }
-    final stream = rango.modo == modoV3
-        ? ShakeXorMolde.iniciarFlujoArchivo(
-            key: claveArchivo,
-            salt: sal,
-            fileIndex: rango.fileIndex,
-            passphrase: passphrase,
-          )
-        : null;
-    if (stream != null && rango.paquetes.isNotEmpty) {
-      final firstIndex = rango.paquetes.first.indice;
-      stream.seekToChunk(firstIndex, rango.trozo);
-    }
     final want = rango.hasta - rango.desde;
     if (want < 0) {
       throw ArgumentError('mediablock: rango inverso');
@@ -315,15 +256,14 @@ class Duro {
       if (p.indice != expectedIndex) {
         throw StateError('mediablock: índices de chunks discontinuos');
       }
-      final claro = stream == null
-          ? ShakeXorMolde.xorIndexedBlock(
-              key: claveArchivo,
-              salt: sal,
-              fileIndex: rango.fileIndex,
-              blockIndex: p.indice,
-              input: p.bytes,
-            )
-          : stream.xorNext(p.bytes, chunkIndex: p.indice);
+      final claro = ShakeXorMolde.xorIndexedBlock(
+        key: claveArchivo,
+        salt: sal,
+        fileIndex: rango.fileIndex,
+        blockIndex: p.indice,
+        passphrase: passphrase,
+        input: p.bytes,
+      );
       expectedIndex++;
       final iniTrozo = p.indice * rango.trozo;
       final d = (rango.desde - iniTrozo).clamp(0, claro.length);
@@ -362,18 +302,14 @@ Future<Uint8List> _derivarHilo(Map<String, Object?> m) async {
 Future<Map<String, Object?>> _cifrarArchivoADisco(
     Map<String, Object?> m) async {
   final tamanoEsperado = m['tamanoEsperado'] as int;
-  final modo = m['modo'] as String;
   final fileSalt = m['salArchivo'] as Uint8List?;
   // SHA-256 del archivo ENTERO, calculado en la misma pasada del cifrado.
   final digest = hashlib.sha256.createSink();
   final progreso = m['progreso'] as SendPort?;
   final soloMemoria = m['soloMemoria'] as bool? ?? false;
   final salidaCrudo = m['salidaCrudo'] as SendPort?;
-  if (modo != Duro.modoV3 && modo != Duro.modoV4) {
-    throw ArgumentError.value(modo, 'modo', 'modo de cifrado no soportado');
-  }
-  if (modo == Duro.modoV4 &&
-      (fileSalt == null || fileSalt.length != ShakeXorMolde.saltLength)) {
+  if (fileSalt == null ||
+      fileSalt.length != ShakeXorMolde.saltLength) {
     throw ArgumentError('mediablock: falta el salt independiente del archivo');
   }
   final entrada = File(m['origen'] as String).openSync(mode: FileMode.read);
@@ -385,32 +321,23 @@ Future<Map<String, Object?>> _cifrarArchivoADisco(
       archivoSalida =
           File(m['destino'] as String).openSync(mode: FileMode.append);
       salida = archivoSalida;
-      if (modo == Duro.modoV4 && (m['escribirSal'] as bool? ?? true)) {
+      if (m['escribirSal'] as bool? ?? true) {
         archivoSalida.writeFromSync(fileSalt!);
       }
     }
-    final stream = modo == Duro.modoV3
-        ? ShakeXorMolde.iniciarFlujoArchivo(
-            key: m['clave'] as Uint8List,
-            salt: m['sal'] as Uint8List,
-            fileIndex: m['fileIndex'] as int,
-            passphrase: m['passphrase'] as String,
-          )
-        : null;
     var indice = 0;
     while (true) {
       final trozo = entrada.readSync(m['trozo'] as int);
       if (trozo.isEmpty) break;
       digest.add(trozo);
-      final paquete = stream == null
-          ? ShakeXorMolde.xorIndexedBlock(
-              key: m['clave'] as Uint8List,
-              salt: fileSalt!,
-              fileIndex: m['fileIndex'] as int,
-              blockIndex: indice,
-              input: trozo,
-            )
-          : stream.xorNext(trozo, chunkIndex: indice);
+      final paquete = ShakeXorMolde.xorIndexedBlock(
+        key: m['clave'] as Uint8List,
+        salt: fileSalt!,
+        fileIndex: m['fileIndex'] as int,
+        blockIndex: indice,
+        passphrase: m['passphrase'] as String,
+        input: trozo,
+      );
       if (soloMemoria) {
         // El hilo solo cifra: manda el paquete con suoffset relativo
         // y el llamador lo escribe directo en el rango del .mld.
@@ -453,7 +380,6 @@ Future<Uint8List> _descifrarHilo(Map<String, Object?> m) async {
     passphrase: m['passphrase'] as String,
     sal: m['sal'] as Uint8List,
     rango: RangoCrudo(
-      modo: m['modo'] as String,
       archivo: m['archivo'] as String,
       fileIndex: m['fileIndex'] as int,
       desde: m['desde'] as int,
@@ -482,7 +408,6 @@ class PaqueteCrudo {
 }
 
 class RangoCrudo {
-  final String modo;
   final String archivo;
   final int fileIndex;
   final int desde;
@@ -491,7 +416,6 @@ class RangoCrudo {
   final int tamano;
   final List<PaqueteCrudo> paquetes;
   RangoCrudo({
-    required this.modo,
     required this.archivo,
     this.fileIndex = 0,
     required this.desde,
