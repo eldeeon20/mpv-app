@@ -1717,7 +1717,23 @@ class CreateMoldeSql {
     if (paquetes.length < 2 || modo != ShakeXorMolde.marker) {
       return parte(desde, hasta, paquetes);
     }
-    final mitad = paquetes.length ~/ 2;
+    // Reparto balanceado por BYTES (el último trozo puede ser corto):
+    // se elige el corte que deja las dos mitades más parejas.
+    var total = 0;
+    for (final p in paquetes) {
+      total += p.bytes.length;
+    }
+    var mitad = 1;
+    var mejorDif = total;
+    var prefijo = 0;
+    for (var i = 0; i < paquetes.length - 1; i++) {
+      prefijo += paquetes[i].bytes.length;
+      final dif = (total - 2 * prefijo).abs();
+      if (dif < mejorDif) {
+        mejorDif = dif;
+        mitad = i + 1;
+      }
+    }
     final a = paquetes.sublist(0, mitad);
     final b = paquetes.sublist(mitad);
     var hastaA = (a.last.indice + 1) * trozo;
