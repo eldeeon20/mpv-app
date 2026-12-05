@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -109,6 +110,47 @@ class KaggleService {
       }
     });
     return token;
+  }
+
+  /// Lee [largo] bytes desde [inicio] de un archivo de dataset.
+  /// Kaggle redirige a GCS, que soporta HTTP Range (kagglehub lo usa
+  /// para reanudar). Si el server ignora el Range (200), se recorta acá.
+  Future<Uint8List> leerRango({
+    required String user,
+    required String key,
+    required String owner,
+    required String dataset,
+    required String archivo,
+    required int inicio,
+    required int largo,
+  }) async {
+    if (inicio < 0 || largo < 0) {
+      throw ArgumentError('Kaggle: rango inválido');
+    }
+    if (largo == 0) return Uint8List(0);
+    final url =
+        Uri.parse('$_base/datasets/download/$owner/$dataset/$archivo');
+    final r = await _client.get(url, headers: {
+      'Authorization': _basic(user, key),
+      'Range': 'bytes=$inicio-${inicio + largo - 1}',
+    }).timeout(_timeoutSubida);
+    if (r.statusCode == 206) {
+      if (r.bodyBytes.length != largo) {
+        throw KaggleHttpError(r.statusCode,
+            'Kaggle Range incompleto (${r.bodyBytes.length} de $largo)');
+      }
+      return Uint8List.fromList(r.bodyBytes);
+    }
+    if (r.statusCode == 200) {
+      // Ignoró el Range: se recorta del cuerpo completo.
+      if (inicio + largo > r.bodyBytes.length) {
+        throw KaggleHttpError(
+            r.statusCode, 'Kaggle: el archivo remoto es más corto');
+      }
+      return Uint8List.sublistView(r.bodyBytes, inicio, inicio + largo);
+    }
+    throw KaggleHttpError(r.statusCode,
+        'Kaggle download falló (${r.statusCode}): ${r.body}');
   }
 
   Future<String> crearDataset({

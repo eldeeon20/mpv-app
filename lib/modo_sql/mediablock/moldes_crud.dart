@@ -476,6 +476,32 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         CreateMoldeSql.remoto = null;
         _add('⚠ remoto Bot API no disponible: $e');
       }
+      // Kaggle como fuente de rangos si HF/Telegram no están.
+      if (CreateMoldeSql.remoto == null) {
+        try {
+          final passIndice = await _passIndice();
+          final cred = await Indice.credencialesKaggle(passIndice);
+          final subidos = await Indice.kaggleSubidos(passIndice);
+          final slug = subidos[nombre];
+          if (cred.username.isNotEmpty &&
+              cred.key.isNotEmpty &&
+              slug != null) {
+            CreateMoldeSql.remoto = (molde, absoluto, largo) =>
+                _kaggle.leerRango(
+                  user: cred.username,
+                  key: cred.key,
+                  owner: cred.username,
+                  dataset: slug,
+                  archivo: '$molde.mld',
+                  inicio: absoluto,
+                  largo: largo,
+                );
+            _add('· remoto Kaggle listo ($slug: solo lo no cacheado)');
+          }
+        } catch (e) {
+          _add('⚠ remoto Kaggle no disponible: $e');
+        }
+      }
       if (m == null && CreateMoldeSql.remoto == null) {
         _add('⚠ "$nombre" no tiene .mld local ni una copia remota configurada. '
             'Si la copia está en Telegram, restaurá el respaldo actualizado '
