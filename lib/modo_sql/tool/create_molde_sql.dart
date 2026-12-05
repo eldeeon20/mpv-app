@@ -166,7 +166,6 @@ class CreateMoldeSql {
     final master = await _derivarMaestraMolde(
       passMolde,
       info.sal,
-      version4: isV4,
       anillo: anillo,
     );
     late final List<Map<String, Object?>> files;
