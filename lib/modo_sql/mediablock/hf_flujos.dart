@@ -968,10 +968,12 @@ extension HfFlujosExt on _MediaBlockScreenState {
     if (_hfOcupado) return;
     setState(() => _hfOcupado = true);
     try {
-      final cred = await Indice.credencialesKaggle(await _passIndice());
+      final pass = await _passIndice();
+      final cred = await Indice.credencialesKaggle(pass);
       if (cred.username.isEmpty || cred.key.isEmpty) {
         throw StateError('guardá username y key de Kaggle en Ajustes');
       }
+      final yaSubidos = await Indice.kaggleSubidos(pass);
       for (final nombre in nombres) {
         try {
           final archivo = await MediaBase.archivoMolde(nombre);
@@ -985,6 +987,10 @@ extension HfFlujosExt on _MediaBlockScreenState {
           final slug = slugBase.length >= 6
               ? slugBase
               : 'mpv-${slugBase.isEmpty ? 'molde' : slugBase}';
+          if (yaSubidos.containsKey(nombre)) {
+            _add('· Kaggle "$nombre": ya estaba en '
+                '${yaSubidos[nombre]} (se sube igual)');
+          }
           final token = await _kaggle.subirArchivo(
             user: cred.username,
             key: cred.key,
@@ -1000,7 +1006,10 @@ extension HfFlujosExt on _MediaBlockScreenState {
               notas: 'molde $nombre',
             );
             _add('✓ Kaggle "$nombre": nueva versión en $slug');
-          } catch (_) {
+          } on KaggleHttpError catch (e) {
+            // Solo si el dataset no existe se crea uno nuevo: un error
+            // de red, auth o servidor NO debe disfrazarse de "crear".
+            if (e.status != 404) rethrow;
             await _kaggle.crearDataset(
               user: cred.username,
               key: cred.key,
@@ -1010,10 +1019,14 @@ extension HfFlujosExt on _MediaBlockScreenState {
             );
             _add('✓ Kaggle "$nombre": dataset nuevo $slug');
           }
+          await Indice.guardarKaggleSubido(
+              pass: pass, molde: nombre, slug: slug);
         } catch (e) {
           _add('✗ Kaggle "$nombre": $e');
         }
       }
+    } catch (e) {
+      _add('✗ Kaggle: $e');
     } finally {
       if (mounted) setState(() => _hfOcupado = false);
     }

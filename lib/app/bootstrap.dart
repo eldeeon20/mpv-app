@@ -5,8 +5,8 @@ import '../media/media_library.dart';
 import '../services/settings.dart';
 import 'rust_init.dart';
 
-/// Arranque mínimo de MPV App: sin Colab, sin Tor, sin GPU.
-/// Rust se inicializa igual (pkarr/nostr/shamir/unarc lo necesitan).
+/// Arranque de MPV App: Rust (pkarr/nostr/shamir/unarc), ajustes y
+/// biblioteca multimedia.
 Future<void> initApp() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();

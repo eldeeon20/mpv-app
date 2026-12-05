@@ -58,6 +58,19 @@ class CreateMoldeSql {
   static final Map<String, List<Map<String, Object?>>> _memoManifiestos = {};
   static final Map<String, String> _passMoldesSesion = {};
 
+  /// Tope de los memos por molde (los abiertos a la vez son pocos).
+  static const _maxMemo = 20;
+
+  /// Guarda con tope LRU: al mapa no le crece sin límite en sesiones
+  /// largas. El orden de inserción de Map es el orden de llegada.
+  static void _memoPoner<K, V>(Map<K, V> memo, K clave, V valor) {
+    memo.remove(clave);
+    memo[clave] = valor;
+    while (memo.length > _maxMemo) {
+      memo.remove(memo.keys.first);
+    }
+  }
+
   static void recordarPassMolde(String molde, String pass) {
     if (pass.isEmpty) {
       _passMoldesSesion.remove(molde);
@@ -1433,17 +1446,22 @@ class CreateMoldeSql {
     Uint8List? claveArchivo,
     void Function(String s)? log,
   }) async {
-    final pass = passMolde ?? _passMoldesSesion[molde] ?? claveSql;
+    var pass = passMolde ?? _passMoldesSesion[molde];
+    if (pass == null) {
+      pass = claveSql;
+      log?.call('· molde "$molde" sin pass en sesión: uso la pass SQL '
+          '(si el molde usa otra, el descifrado va a fallar)');
+    }
     final k = _k(claveSql, molde);
     var infoOk = info ?? _memoInfo[k];
     infoOk ??= await moldeInfo(claveSql: claveSql, molde: molde);
     if (infoOk == null) {
       throw StateError('mediablock: no existe el molde "$molde"');
     }
-    _memoInfo[k] = infoOk;
+    _memoPoner(_memoInfo, k, infoOk);
     var filasOk = filas ?? _memoFilas[k];
     filasOk ??= await filasDe(claveSql: claveSql, molde: molde);
-    _memoFilas[k] = filasOk;
+    _memoPoner(_memoFilas, k, filasOk);
     FichaArchivo? ficha;
     for (final x in filasOk) {
       if (x.nombre == archivo) {
@@ -1619,22 +1637,22 @@ class CreateMoldeSql {
       for (var i = primero; i <= ultimo; i++) PaqueteCrudo(i, crudos[i]!)
     ];
     try {
-      final clear = await Duro.descifrarRangoHilo(
+      final clear = await _descifrarEnParalelo(
         claveArchivo: claveOk,
         passphrase: pass,
         sal: salArchivoHex == null
             ? ShakeXorMolde.salDesdeHex(infoOk.sal)
             : ShakeXorMolde.salDesdeHex(salArchivoHex),
-        rango: RangoCrudo(
-          modo: ShakeXorMolde.marker,
-          archivo: archivo,
-          fileIndex: fileIndex,
-          desde: desde,
-          hasta: hasta,
-          trozo: f.trozo,
-          tamano: f.tamano,
-          paquetes: packs,
-        ),
+        modo: infoOk.cifrado == ShakeXorMolde.legacyMarker
+            ? ShakeXorMolde.legacyMarker
+            : ShakeXorMolde.marker,
+        archivo: archivo,
+        fileIndex: fileIndex,
+        trozo: f.trozo,
+        tamano: f.tamano,
+        desde: desde,
+        hasta: hasta,
+        paquetes: packs,
       );
       if (desde == 0 && hasta == f.tamano && manifestEntry != null) {
         final actualHash = await ShakeXorMolde.sha256Bytes(clear);
@@ -1658,6 +1676,58 @@ class CreateMoldeSql {
       }
       rethrow;
     }
+  }
+
+  /// Descifra los trozos en DOS isolates y concatena en orden. Cada trozo
+  /// es independiente (XOR indexado por bloque), así que alcanza con
+  /// recortar el rango de cada grupo. Con un solo trozo no abre el segundo.
+  static Future<Uint8List> _descifrarEnParalelo({
+    required Uint8List claveArchivo,
+    required String passphrase,
+    required Uint8List sal,
+    required String modo,
+    required String archivo,
+    required int fileIndex,
+    required int trozo,
+    required int tamano,
+    required int desde,
+    required int hasta,
+    required List<PaqueteCrudo> paquetes,
+  }) {
+    Future<Uint8List> parte(int d, int h, List<PaqueteCrudo> p) =>
+        Duro.descifrarRangoHilo(
+          claveArchivo: claveArchivo,
+          passphrase: passphrase,
+          sal: sal,
+          rango: RangoCrudo(
+            modo: modo,
+            archivo: archivo,
+            fileIndex: fileIndex,
+            desde: d,
+            hasta: h,
+            trozo: trozo,
+            tamano: tamano,
+            paquetes: p,
+          ),
+        );
+
+    if (paquetes.length < 2) return parte(desde, hasta, paquetes);
+    final mitad = paquetes.length ~/ 2;
+    final a = paquetes.sublist(0, mitad);
+    final b = paquetes.sublist(mitad);
+    var hastaA = (a.last.indice + 1) * trozo;
+    if (hastaA > hasta) hastaA = hasta;
+    var desdeB = b.first.indice * trozo;
+    if (desdeB < desde) desdeB = desde;
+    return Future.wait([
+      parte(desde, hastaA, a),
+      parte(desdeB, hasta, b),
+    ]).then((partes) {
+      final fuera = Uint8List(partes[0].length + partes[1].length);
+      fuera.setAll(0, partes[0]);
+      fuera.setAll(partes[0].length, partes[1]);
+      return fuera;
+    });
   }
 
   static Future<List<MoldeInfo>> listarMoldes({

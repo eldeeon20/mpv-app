@@ -107,6 +107,9 @@ class Indice {
         'CREATE TABLE IF NOT EXISTS telegram_bot_config(token TEXT, chat_id TEXT);');
     db.execute(
         'CREATE TABLE IF NOT EXISTS kaggle_config(username TEXT, key TEXT);');
+    // Qué moldes ya se subieron a Kaggle (y con qué slug).
+    db.execute('CREATE TABLE IF NOT EXISTS kaggle_subidos('
+        'molde TEXT PRIMARY KEY, slug TEXT NOT NULL, updated_at INTEGER);');
     db.execute('CREATE TABLE IF NOT EXISTS cloud_accounts('
         'account_id TEXT PRIMARY KEY, provider TEXT NOT NULL, name TEXT NOT NULL, '
         'destination TEXT NOT NULL, secret TEXT NOT NULL);');
@@ -1148,6 +1151,37 @@ class Indice {
         username: '${r.first['username'] ?? ''}',
         key: '${r.first['key'] ?? ''}',
       );
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  /// Anota que un molde ya se subió a Kaggle (slug del dataset).
+  static Future<void> guardarKaggleSubido({
+    required String pass,
+    required String molde,
+    required String slug,
+  }) async {
+    final caja = await _caja(pass);
+    try {
+      caja.db.execute(
+        'INSERT OR REPLACE INTO kaggle_subidos(molde, slug, updated_at) '
+        'VALUES (?, ?, ?);',
+        [molde, slug, DateTime.now().millisecondsSinceEpoch],
+      );
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  /// Moldes ya subidos a Kaggle: molde -> slug.
+  static Future<Map<String, String>> kaggleSubidos(String pass) async {
+    final caja = await _caja(pass);
+    try {
+      final filas = caja.db.select('SELECT molde, slug FROM kaggle_subidos;');
+      return {
+        for (final f in filas) '${f['molde']}': '${f['slug']}',
+      };
     } finally {
       caja.cerrar();
     }

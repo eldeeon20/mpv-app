@@ -1,33 +1,67 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+/// Error HTTP de Kaggle con su status, para distinguir un 404 (dataset
+/// inexistente) de un error de red, auth o servidor.
+class KaggleHttpError implements Exception {
+  final int status;
+  final String mensaje;
+  KaggleHttpError(this.status, this.mensaje);
+
+  @override
+  String toString() => mensaje;
+}
+
 /// Cliente mínimo de la API de Kaggle para subir datasets usando
 /// token de API (username + key). Equivale a `ArchiveMode::Skip`:
 /// el archivo cifrado se sube tal cual, sin comprimir.
 class KaggleService {
-  KaggleService({http.Client? client})
-      : _client = client ?? http.Client();
+  KaggleService({http.Client? client}) : _client = client ?? http.Client();
 
   final http.Client _client;
-  static const _base = 'https://www.kaggle.com/api/v1.0';
+  static const _base = 'https://www.kaggle.com/api/v1';
+  static const _timeout = Duration(seconds: 60);
+  // Subidas: largo pero acotado (un .mld grande tarda).
+  static const _timeoutSubida = Duration(minutes: 30);
 
   static String _basic(String user, String key) =>
       'Basic ${base64Encode(utf8.encode('$user:$key'))}';
 
+  /// Reintenta solo lo idempotente (GET / PUT del blob): ante timeout o
+  /// corte de conexión. Los POST que crean datasets/versiones NO se
+  /// reintentan para no duplicar.
+  Future<T> _reintentar<T>(Future<T> Function() fn, {int intentos = 3}) async {
+    Object? ultimo;
+    for (var i = 0; i < intentos; i++) {
+      try {
+        return await fn();
+      } on TimeoutException catch (e) {
+        ultimo = e;
+      } on http.ClientException catch (e) {
+        ultimo = e;
+      }
+      await Future<void>.delayed(Duration(milliseconds: 400 * (i + 1)));
+    }
+    throw StateError('Kaggle: sin respuesta tras $intentos intentos ($ultimo)');
+  }
+
   Future<void> validar(String user, String key) async {
-    final r = await _client.get(
-      Uri.parse('$_base/users/$user'),
-      headers: {'Authorization': _basic(user, key)},
-    );
+    final r = await _reintentar(() => _client.get(
+          Uri.parse('$_base/users/$user'),
+          headers: {'Authorization': _basic(user, key)},
+        ).timeout(_timeout));
     if (r.statusCode != 200) {
-      throw StateError('Kaggle auth falló (${r.statusCode}): ${r.body}');
+      throw KaggleHttpError(
+          r.statusCode, 'Kaggle auth falló (${r.statusCode}): ${r.body}');
     }
   }
 
-  /// 1) Pide token de subida para un archivo.
-  /// 2) Hace PUT del contenido a la URL devuelta.
+  /// 1) Pide token de subida: metadata + archivo en streaming (el
+  ///    contenido va como file part, nunca entero en RAM).
+  /// 2) Hace PUT del contenido a la URL devuelta, también en streaming.
   Future<String> subirArchivo({
     required String user,
     required String key,
@@ -41,32 +75,39 @@ class KaggleService {
     );
     final req = http.MultipartRequest('POST', url)
       ..headers['Authorization'] = _basic(user, key)
-      ..fields['fileName'] = nombreRemoto;
-    final res = await _client.send(req);
-    final body = await http.Response.fromStream(res);
-    if (body.statusCode < 200 || body.statusCode >= 300) {
-      throw StateError(
-          'Kaggle upload/file falló (${body.statusCode}): ${body.body}');
+      ..fields['fileName'] = nombreRemoto
+      ..files.add(http.MultipartFile(
+        'file',
+        archivo.openRead(),
+        stat.size,
+        filename: nombreRemoto,
+      ));
+    final res = await http.Response.fromStream(
+        await _client.send(req).timeout(_timeoutSubida));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw KaggleHttpError(res.statusCode,
+          'Kaggle upload/file falló (${res.statusCode}): ${res.body}');
     }
-    final decoded = jsonDecode(body.body) as Map<String, dynamic>;
+    final decoded = jsonDecode(res.body) as Map<String, dynamic>;
     final token = '${decoded['token'] ?? ''}';
     final createUrl = '${decoded['createUrl'] ?? ''}';
     if (token.isEmpty || createUrl.isEmpty) {
       throw StateError('Kaggle no devolvió token/createUrl');
     }
 
-    final datos = await archivo.readAsBytes();
-    final put = await _client.put(
-      Uri.parse(createUrl),
-      headers: {
-        'Content-Length': '${datos.length}',
-        'x-ms-blob-type': 'BlockBlob',
-      },
-      body: datos,
-    );
-    if (put.statusCode < 200 || put.statusCode >= 300) {
-      throw StateError('Kaggle PUT falló (${put.statusCode}): ${put.body}');
-    }
+    await _reintentar(() async {
+      final put = http.StreamedRequest('PUT', Uri.parse(createUrl))
+        ..headers['x-ms-blob-type'] = 'BlockBlob'
+        ..contentLength = stat.size;
+      final respuesta = _client.send(put);
+      await archivo.openRead().pipe(put.sink);
+      final r = await http.Response.fromStream(
+          await respuesta.timeout(_timeoutSubida));
+      if (r.statusCode < 200 || r.statusCode >= 300) {
+        throw KaggleHttpError(
+            r.statusCode, 'Kaggle PUT falló (${r.statusCode}): ${r.body}');
+      }
+    });
     return token;
   }
 
@@ -96,9 +137,10 @@ class KaggleService {
         'Content-Type': 'application/json',
       },
       body: body,
-    );
+    ).timeout(_timeout);
     if (r.statusCode < 200 || r.statusCode >= 300) {
-      throw StateError('Kaggle create/new falló (${r.statusCode}): ${r.body}');
+      throw KaggleHttpError(
+          r.statusCode, 'Kaggle create/new falló (${r.statusCode}): ${r.body}');
     }
     return r.body;
   }
@@ -127,9 +169,10 @@ class KaggleService {
         'Content-Type': 'application/json',
       },
       body: body,
-    );
+    ).timeout(_timeout);
     if (r.statusCode < 200 || r.statusCode >= 300) {
-      throw StateError('Kaggle create/version falló (${r.statusCode}): ${r.body}');
+      throw KaggleHttpError(r.statusCode,
+          'Kaggle create/version falló (${r.statusCode}): ${r.body}');
     }
     return r.body;
   }
