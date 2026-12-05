@@ -39,8 +39,8 @@ dependencies:
   flutter_avif: ^3.1.0
   hashlib: ^2.4.4
   handy_tdlib: 2.3.10
-  # UPnP/NAT (IGD) para abrir el puerto del servidor P2P.
-  upnp_client: ^1.5.0
+  # UPnP/NAT-PMP/PCP para abrir el puerto del servidor P2P.
+  port_forwarder: ^1.0.0
 
 dev_dependencies:
   flutter_test:

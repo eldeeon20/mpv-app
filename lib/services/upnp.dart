@@ -1,52 +1,21 @@
 import 'dart:io';
 
-import 'package:upnp_client/upnp_client.dart';
+import 'package:port_forwarder/port_forwarder.dart';
 
-/// Abre un puerto TCP en el router por UPnP/NAT usando `upnp_client`
-/// (IGD: WANIPConnection / WANPPPConnection).
+/// Abre un puerto TCP en el router con `port_forwarder`
+/// (UPnP / NAT-PMP / NAT-PCP).
 ///
-/// Devuelve (ip externa, puerto) o null si no hay gateway UPnP.
+/// Devuelve (ip externa, puerto) o null si no hay gateway compatible.
 class Upnp {
   Upnp._();
 
   /// Pide el mapeo puerto externo -> puerto interno de este dispositivo.
   static Future<({String ip, int puerto})?> abrirPuerto(int puerto) async {
-    final local = await ipLocal();
-    final discoverer = DeviceDiscoverer();
-    await discoverer.start(addressTypes: [InternetAddressType.IPv4]);
-    List<Object> devices;
-    try {
-      devices = await discoverer.getDevices();
-    } finally {
-      discoverer.stop();
-    }
-    InternetGatewayDevice? gateway;
-    for (final d in devices) {
-      if (d is InternetGatewayDevice) {
-        gateway = d;
-        break;
-      }
-    }
-    if (gateway == null || gateway.connections.isEmpty) return null;
-    final connection = gateway.connections.first;
-
-    Future<void> mapear(Duration? lease) => connection.addPortMapping(
-          externalPort: puerto,
-          protocol: PortMappingProtocol.tcp,
-          internalPort: puerto,
-          internalClient: local,
-          description: 'MPV MediaBlock',
-          leaseDuration: lease,
-        );
-    try {
-      await mapear(null);
-    } on WanConnectionError catch (e) {
-      // Muchos routers solo aceptan mapeos permanentes (725).
-      if (e != WanConnectionError.onlyPermanentLeasesSupported) rethrow;
-      await mapear(Duration.zero);
-    }
-    final ip = await connection.getExternalIpAddress();
-    return (ip: ip, puerto: puerto);
+    final gateway = await Gateway.discover(protocols: {GatewayType.upnp});
+    if (gateway == null) return null;
+    await gateway.openPort(protocol: PortType.tcp, externalPort: puerto);
+    final externa = await gateway.externalAddress;
+    return (ip: externa.address, puerto: puerto);
   }
 
   /// IP IPv4 del dispositivo en la red local.
