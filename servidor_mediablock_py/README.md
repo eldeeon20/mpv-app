@@ -12,8 +12,10 @@ pip install aiohttp aiortc
 python servidor_mediablock.py --pin 4821 --carpeta ./datos
 ```
 
-- Señalización: `POST http://<host>:8765/offer` con el SDP de la app;
-  responde el SDP answer. La app hace ese POST y arma la conexión.
+- Señalización manual, sin servicios externos: el servidor imprime su
+  **oferta en base64** y espera que pegues la **respuesta en base64** de
+  la app (la app muestra la respuesta para copiar). Mismo formato en los
+  dos lados: `base64({"sdp": ..., "type": ...})`.
 - El PIN se valida en el primer mensaje del data channel; tras 5 fallos
   cierra la conexión.
 

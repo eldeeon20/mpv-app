@@ -8,12 +8,12 @@ Uso:
 
     python servidor_mediablock.py --pin 4821 --carpeta ./datos
 
-La app se conecta por WebRTC (data channel). Señalización: este script
-expone un mini HTTP para intercambiar offer/answer (sin servicios
-externos):
+La app se conecta por WebRTC (data channel). Señalización manual, sin
+servicios externos: el script imprime SU OFERTA en base64 por consola y
+espera que pegues la RESPUESTA de la app, también en base64:
 
-    POST /offer   {"sdp": "...", "type": "offer"}  -> {"sdp": "...", "type": "answer"}
-    GET  /health                                  -> {"ok": true}
+    OFERTA   = base64({"sdp": ..., "type": "offer"})
+    RESPUESTA= base64({"sdp": ..., "type": "answer"})
 
 Protocolo del data channel (mensajes de texto = JSON; binario = datos
 de la operación activa):
@@ -30,12 +30,11 @@ de la operación activa):
 
 import argparse
 import asyncio
+import base64
 import json
 import re
-import time
 from pathlib import Path
 
-from aiohttp import web
 from aiortc import RTCPeerConnection, RTCSessionDescription
 
 NOMBRE_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
@@ -193,41 +192,52 @@ class Sesion:
             self.enviar_json({"ok": False, "error": f"op desconocida: {op}"})
 
 
-async def negociar(offer: dict, almacen: Almacen, pin: str):
+async def esperar_ice(pc):
+    """Espera a juntar candidatos ICE para mandar el SDP completo."""
+    for _ in range(150):
+        if pc.iceGatheringState == "complete":
+            return
+        await asyncio.sleep(0.1)
+
+
+def a_base64(obj: dict) -> str:
+    return base64.b64encode(json.dumps(obj).encode()).decode()
+
+
+def de_base64(texto: str) -> dict:
+    return json.loads(base64.b64decode(texto.strip()).decode())
+
+
+async def sesion_cli(almacen: Almacen, pin: str):
+    """Señalización manual: oferta en base64 por consola, respuesta igual."""
     pc = RTCPeerConnection()
-    sesiones = []
+    canal = pc.createDataChannel("mediablock")
+    sesion = Sesion(canal, almacen, pin)
 
-    @pc.on("datachannel")
-    def al_canal(canal):
-        sesion = Sesion(canal, almacen, pin)
-
-        @canal.on("message")
-        def al_mensaje(mensaje):
-            asyncio.ensure_future(sesion.al_mensaje(mensaje))
-
-        sesiones.append(sesion)
+    @canal.on("message")
+    def al_mensaje(mensaje):
+        asyncio.ensure_future(sesion.al_mensaje(mensaje))
 
     @pc.on("connectionstatechange")
     async def al_estado():
         if pc.connectionState in ("failed", "closed"):
-            for s in sesiones:
-                if s.escritor is not None:
-                    s.escritor.abortar()
+            if sesion.escritor is not None:
+                sesion.escritor.abortar()
             await pc.close()
 
-    await pc.setRemoteDescription(
-        RTCSessionDescription(sdp=offer["sdp"], type=offer["type"]))
-    answer = await pc.createAnswer()
-    await pc.setLocalDescription(answer)
-    # Espera a juntar candidatos ICE para mandar el SDP completo.
-    for _ in range(100):
-        if pc.iceGatheringState == "complete":
-            break
-        await asyncio.sleep(0.1)
-    return pc, {
-        "sdp": pc.localDescription.sdp,
-        "type": pc.localDescription.type,
-    }
+    oferta = await pc.createOffer()
+    await pc.setLocalDescription(oferta)
+    await esperar_ice(pc)
+    print("\n=== OFERTA (pegala en la app) ===", flush=True)
+    print(a_base64({"sdp": pc.localDescription.sdp,
+                    "type": pc.localDescription.type}), flush=True)
+    respuesta_b64 = await asyncio.to_thread(
+        input, "\n=== RESPUESTA de la app (base64) + Enter: ")
+    respuesta = de_base64(respuesta_b64)
+    await pc.setRemoteDescription(RTCSessionDescription(
+        sdp=respuesta["sdp"], type=respuesta["type"]))
+    print("conectando... (Ctrl+C para salir)", flush=True)
+    await asyncio.Event().wait()
 
 
 def main():
@@ -235,30 +245,13 @@ def main():
     ap.add_argument("--pin", required=True, help="PIN de conexión")
     ap.add_argument("--carpeta", default="./datos",
                     help="carpeta donde guarda los blobs")
-    ap.add_argument("--puerto", type=int, default=8765,
-                    help="puerto del mini HTTP de señalización")
     args = ap.parse_args()
 
     almacen = Almacen(Path(args.carpeta))
-    pcs = set()
-
-    async def oferta(request: web.Request):
-        offer = await request.json()
-        pc, answer = await negociar(offer, almacen, args.pin)
-        pcs.add(pc)
-        print(f"[{time.strftime('%H:%M:%S')}] oferta aceptada",
-              flush=True)
-        return web.json_response(answer)
-
-    async def salud(request: web.Request):
-        return web.json_response({"ok": True})
-
-    app = web.Application()
-    app.router.add_post("/offer", oferta)
-    app.router.add_get("/health", salud)
-    print(f"señalización en http://localhost:{args.puerto} "
-          f"(PIN de {len(args.pin)} dígitos)", flush=True)
-    web.run_app(app, port=args.puerto)
+    try:
+        asyncio.run(sesion_cli(almacen, args.pin))
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":
