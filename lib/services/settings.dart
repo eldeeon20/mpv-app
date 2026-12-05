@@ -29,6 +29,9 @@ class Settings {
   List<Map<String, dynamic>> pkarrKeys = [];
   List<Map<String, dynamic>> nostrKeys = [];
 
+  /// Servidores del enchufe P2P: [{url, pin}].
+  List<Map<String, dynamic>> p2pServers = [];
+
   /// Clave del archivo `app.db`. Ya no cifra valores nuevos de Settings;
   /// solo sirve para migrar blobs viejos.
   String get masterKey => AppDb.claveDb;
@@ -115,6 +118,12 @@ class Settings {
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
       }
+      if (map['p2pServers'] is List) {
+        p2pServers = map['p2pServers']
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
       if (needsMigration) save();
       return true;
     } catch (_) {
@@ -130,6 +139,7 @@ class Settings {
         'tgPartesCacheMax': tgPartesCacheMax,
         'pkarrKeys': pkarrKeys,
         'nostrKeys': nostrKeys,
+        'p2pServers': p2pServers,
       };
       final plain = utf8.encode(jsonEncode(map));
       await AppDb.guardar('ajustes', Uint8List.fromList(plain));

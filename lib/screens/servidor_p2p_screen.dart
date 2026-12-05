@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../app/paleta.dart';
 import '../services/mediablock_p2p.dart';
+import '../services/settings.dart';
 import '../services/upnp.dart';
 
 /// Enchufe: conecta por WebRTC con el servidor ciego de bloques.
@@ -25,6 +26,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _puertoCtrl = TextEditingController(text: '9999');
   final _pinCtrl = TextEditingController();
   final _nombreCtrl = TextEditingController();
+  List<Map<String, dynamic>> _servidores = [];
   StreamSubscription<dynamic>? _sub;
   StreamSubscription<Map<String, String>>? _subEstados;
   Map<String, String> _estados = {'ws': 'desconectado'};
@@ -39,6 +41,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   @override
   void initState() {
     super.initState();
+    _servidores = [...Settings.instance.p2pServers];
     _sub = _p2p.mensajes.listen(_alMensaje);
     _subEstados = _p2p.estados.listen((e) {
       if (mounted) setState(() => _estados = e);
@@ -178,6 +181,19 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     }
   }
 
+  /// Guarda URL + PIN para reconectar rápido.
+  Future<void> _guardarServidor() async {
+    final url = _urlCtrl.text.trim();
+    if (url.isEmpty) return;
+    final servidores = [
+      ...Settings.instance.p2pServers.where((s) => s['url'] != url),
+      {'url': url, 'pin': _pinCtrl.text.trim()},
+    ];
+    Settings.instance.p2pServers = servidores;
+    await Settings.instance.save();
+    if (mounted) setState(() => _servidores = servidores);
+  }
+
   Future<void> _copiar(String texto) async {
     await Clipboard.setData(ClipboardData(text: texto));
     if (!mounted) return;
@@ -239,6 +255,32 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         ]),
         const SizedBox(height: 12),
         if (!_conectado) ...[
+          if (_servidores.isNotEmpty) ...[
+            DropdownButtonFormField<int>(
+              decoration: const InputDecoration(
+                labelText: 'Servidores guardados',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              items: [
+                for (var i = 0; i < _servidores.length; i++)
+                  DropdownMenuItem(
+                    value: i,
+                    child: Text('${_servidores[i]['url']}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12)),
+                  ),
+              ],
+              onChanged: (i) {
+                if (i == null) return;
+                setState(() {
+                  _urlCtrl.text = '${_servidores[i]['url']}';
+                  _pinCtrl.text = '${_servidores[i]['pin'] ?? ''}';
+                });
+              },
+            ),
+            const SizedBox(height: 6),
+          ],
           const Text('Conectar a una URL (la app inicia):',
               style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
@@ -252,11 +294,21 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
             ),
           ),
           const SizedBox(height: 6),
-          FilledButton.icon(
-            onPressed: _ocupado ? null : _conectar,
-            icon: const Icon(Icons.wifi_rounded),
-            label: const Text('Conectar'),
-          ),
+          Row(children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: _ocupado ? null : _conectar,
+                icon: const Icon(Icons.wifi_rounded),
+                label: const Text('Conectar'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: 'Guardar este servidor (URL + PIN)',
+              onPressed: _ocupado ? null : _guardarServidor,
+              icon: const Icon(Icons.bookmark_add_outlined),
+            ),
+          ]),
           const SizedBox(height: 14),
           const Text('O escuchar y que la VM se conecte:',
               style: TextStyle(fontWeight: FontWeight.w700)),
