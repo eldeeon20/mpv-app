@@ -232,8 +232,21 @@ async def sesion_cli(almacen: Almacen, pin: str):
     def al_mensaje(mensaje):
         asyncio.ensure_future(sesion.al_mensaje(mensaje))
 
+    @canal.on("open")
+    def al_abrir():
+        print("[canal] abierto", flush=True)
+
+    @canal.on("close")
+    def al_cerrar():
+        print("[canal] cerrado", flush=True)
+
+    @pc.on("iceconnectionstatechange")
+    async def al_ice():
+        print(f"[ice] {pc.iceConnectionState}", flush=True)
+
     @pc.on("connectionstatechange")
     async def al_estado():
+        print(f"[pc] {pc.connectionState}", flush=True)
         if pc.connectionState in ("failed", "closed"):
             if sesion.escritor is not None:
                 sesion.escritor.abortar()

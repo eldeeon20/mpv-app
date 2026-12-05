@@ -19,9 +19,23 @@ class MediaBlockP2P {
   RTCPeerConnection? _pc;
   RTCDataChannel? _canal;
   final _mensajes = StreamController<dynamic>.broadcast();
+  final _estados = StreamController<Map<String, String>>.broadcast();
   Completer<void>? _canalListo;
 
+  String _ice = 'nuevo';
+  String _pcEstado = 'nuevo';
+  String _canalEstado = 'nuevo';
+  Map<String, String> get estadosActuales =>
+      {'ice': _ice, 'pc': _pcEstado, 'canal': _canalEstado};
+
+  void _emitirEstado() {
+    if (!_estados.isClosed) _estados.add(estadosActuales);
+  }
+
   Stream<dynamic> get mensajes => _mensajes.stream;
+
+  /// Estados de ICE, de la conexión y del data channel (diagnóstico).
+  Stream<Map<String, String>> get estados => _estados.stream;
   RTCDataChannel? get canal => _canal;
   bool get conectado =>
       _canal?.state == RTCDataChannelState.RTCDataChannelOpen;
@@ -42,6 +56,17 @@ class MediaBlockP2P {
       ],
     });
     _pc = pc;
+    _ice = 'nuevo';
+    _pcEstado = 'nuevo';
+    _canalEstado = 'nuevo';
+    pc.onIceConnectionState = (estado) {
+      _ice = '$estado'.split('.').last;
+      _emitirEstado();
+    };
+    pc.onConnectionState = (estado) {
+      _pcEstado = '$estado'.split('.').last;
+      _emitirEstado();
+    };
     pc.onDataChannel = (canal) {
       _canal = canal;
       canal.onMessage = (mensaje) {
@@ -52,12 +77,15 @@ class MediaBlockP2P {
         }
       };
       canal.onDataChannelState = (estado) {
+        _canalEstado = '$estado'.split('.').last;
+        _emitirEstado();
         if (estado == RTCDataChannelState.RTCDataChannelOpen &&
             !(_canalListo?.isCompleted ?? true)) {
           _canalListo!.complete();
         }
       };
     };
+    _emitirEstado();
 
     final ice = Completer<void>();
     pc.onIceGatheringState = (estado) {
@@ -116,5 +144,6 @@ class MediaBlockP2P {
   void disponer() {
     unawaited(cerrar());
     unawaited(_mensajes.close());
+    unawaited(_estados.close());
   }
 }

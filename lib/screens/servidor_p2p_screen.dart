@@ -20,6 +20,12 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _ofertaCtrl = TextEditingController();
   final _pinCtrl = TextEditingController();
   StreamSubscription<dynamic>? _sub;
+  StreamSubscription<Map<String, String>>? _subEstados;
+  Map<String, String> _estados = {
+    'ice': 'nuevo',
+    'pc': 'nuevo',
+    'canal': 'nuevo',
+  };
 
   String? _respuesta;
   String? _aviso;
@@ -32,11 +38,15 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   void initState() {
     super.initState();
     _sub = _p2p.mensajes.listen(_alMensaje);
+    _subEstados = _p2p.estados.listen((e) {
+      if (mounted) setState(() => _estados = e);
+    });
   }
 
   @override
   void dispose() {
     _sub?.cancel();
+    _subEstados?.cancel();
     _ofertaCtrl.dispose();
     _pinCtrl.dispose();
     super.dispose();
@@ -117,6 +127,15 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           'lista y borra bloques. Se autentica con el PIN del servidor.',
           style: TextStyle(fontSize: 12, color: Paleta.suave(context)),
         ),
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final e in _estados.entries)
+            Chip(
+              label: Text('${e.key}: ${e.value}',
+                  style: const TextStyle(fontSize: 10)),
+              visualDensity: VisualDensity.compact,
+            ),
+        ]),
         const SizedBox(height: 12),
         if (!_conectado) ...[
           const Text('1. Pegá la OFERTA del servidor (base64):',
