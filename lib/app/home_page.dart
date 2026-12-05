@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'paleta.dart';
 import '../modo_sql/mediablock_screen.dart';
 import '../screens/servidor_p2p_screen.dart';
+import '../services/mediablock_p2p.dart';
 
 /// Inicio de la app: almacenamiento de MediaBlock y sus previas.
 class HomePage extends StatefulWidget {
@@ -208,6 +209,26 @@ class _DriveHeader extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+          // Estado del servidor P2P: vive en el proceso, así que se ve
+          // desde cualquier pantalla mientras la conexión siga viva.
+          StreamBuilder<Map<String, String>>(
+            stream: MediaBlockP2P.instancia.estados,
+            initialData: MediaBlockP2P.instancia.estadosActuales,
+            builder: (context, snap) {
+              final estado = snap.data?['ws'] ?? 'desconectado';
+              final activo = estado == 'conectado' ||
+                  estado.startsWith('escuchando');
+              if (!activo) return const SizedBox.shrink();
+              return Tooltip(
+                message: 'Servidor de bloques: $estado',
+                child: const Padding(
+                  padding: EdgeInsets.only(right: 4),
+                  child: Icon(Icons.cloud_queue_rounded,
+                      size: 18, color: Colors.green),
+                ),
+              );
+            },
           ),
           IconButton(
             tooltip: 'Crear molde',
