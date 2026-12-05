@@ -44,6 +44,10 @@ extension CuentasExt on _MediaBlockScreenState {
                         value: 'huggingface',
                         child: Text('Hugging Face'),
                       ),
+                      DropdownMenuItem(
+                        value: 'kaggle',
+                        child: Text('Kaggle'),
+                      ),
                     ],
                     onChanged: (value) {
                       if (value != null) refresh(() => provider = value);
@@ -60,9 +64,11 @@ extension CuentasExt on _MediaBlockScreenState {
                   TextField(
                     controller: destination,
                     decoration: InputDecoration(
-                      labelText: provider == 'telegram_bot'
-                          ? 'Chat ID de destino'
-                          : 'Repo HF (usuario/repositorio)',
+                      labelText: switch (provider) {
+                        'telegram_bot' => 'Chat ID de destino',
+                        'kaggle' => 'Usuario de Kaggle',
+                        _ => 'Repo HF (usuario/repositorio)',
+                      },
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -70,9 +76,11 @@ extension CuentasExt on _MediaBlockScreenState {
                     controller: secret,
                     obscureText: true,
                     decoration: InputDecoration(
-                      labelText: provider == 'telegram_bot'
-                          ? 'Token del bot'
-                          : 'Token HF (write)',
+                      labelText: switch (provider) {
+                        'telegram_bot' => 'Token del bot',
+                        'kaggle' => 'Key del token de Kaggle',
+                        _ => 'Token HF (write)',
+                      },
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -108,6 +116,8 @@ extension CuentasExt on _MediaBlockScreenState {
       if (provider == 'telegram_bot') {
         await _telegramBot.validarBot(token);
         await _telegramBot.validarDestino(token: token, chatId: target);
+      } else if (provider == 'kaggle') {
+        await _kaggle.validar(target, token);
       } else {
         if (!await PuenteHf.tokenValidoConBearer(token)) {
           throw StateError('El token HF no fue validado');
@@ -190,9 +200,11 @@ extension CuentasExt on _MediaBlockScreenState {
     final selected = await showDialog<CuentaNube>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(provider == 'telegram_bot'
-            ? 'Elegir cuenta Telegram Bot (${accounts.length})'
-            : 'Elegir cuenta Hugging Face (${accounts.length})'),
+        title: Text(switch (provider) {
+          'telegram_bot' => 'Elegir cuenta Telegram Bot (${accounts.length})',
+          'kaggle' => 'Elegir cuenta Kaggle (${accounts.length})',
+          _ => 'Elegir cuenta Hugging Face (${accounts.length})',
+        }),
         content: SizedBox(
           width: 420,
           child: accounts.isEmpty

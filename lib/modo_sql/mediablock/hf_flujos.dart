@@ -969,10 +969,12 @@ extension HfFlujosExt on _MediaBlockScreenState {
     setState(() => _hfOcupado = true);
     try {
       final pass = await _passIndice();
-      final cred = await Indice.credencialesKaggle(pass);
-      if (cred.username.isEmpty || cred.key.isEmpty) {
-        throw StateError('guardá username y key de Kaggle en Ajustes');
+      // Varias cuentas de Kaggle: se elige igual que HF/Telegram.
+      final cuenta = await _elegirCuentaNube('kaggle', nombres: nombres);
+      if (cuenta == null) {
+        throw StateError('no hay cuenta de Kaggle (agregala en Cuentas)');
       }
+      final cred = (username: cuenta.destination, key: cuenta.secret);
       final yaSubidos = await Indice.kaggleSubidos(pass);
       for (final nombre in nombres) {
         try {

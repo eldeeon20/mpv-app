@@ -149,8 +149,6 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   final _telegramPasswordCtrl = TextEditingController();
   final _telegramBot = TelegramBotStorage(cachePartes: TgParteCache.instance);
   final _kaggle = KaggleService();
-  final _kaggleUserCtrl = TextEditingController();
-  final _kaggleKeyCtrl = TextEditingController();
   final _telegramUser = TelegramUserAccount();
   StreamSubscription<TelegramUserAuth>? _telegramAuthSub;
   TelegramUserAuthStep _telegramUserStep = TelegramUserAuthStep.disconnected;
@@ -245,8 +243,6 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     _hfIndiceTokenCtrl.dispose();
     _telegramBot.close();
     _kaggle.cerrar();
-    _kaggleUserCtrl.dispose();
-    _kaggleKeyCtrl.dispose();
     _telegramApiIdCtrl.dispose();
     _telegramApiHashCtrl.dispose();
     _telegramPhoneCtrl.dispose();
@@ -637,28 +633,6 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
                     'el índice.',
                     style:
                         TextStyle(fontSize: 12, color: Paleta.suave(context)),
-                  ),
-                  _seccionTitulo('Kaggle', Icons.cloud_upload_outlined),
-                  campoTexto(_kaggleUserCtrl, 'username de Kaggle'),
-                  const SizedBox(height: 6),
-                  campoTexto(_kaggleKeyCtrl, 'key del token', oculto: true),
-                  const SizedBox(height: 6),
-                  FilledButton.tonalIcon(
-                    onPressed: () async {
-                      try {
-                        await Indice.guardarCredencialesKaggle(
-                          pass: await _passIndice(),
-                          username: _kaggleUserCtrl.text,
-                          key: _kaggleKeyCtrl.text,
-                        );
-                        _add('✓ credenciales de Kaggle guardadas');
-                      } catch (e) {
-                        _add('✗ Kaggle: $e');
-                      }
-                    },
-                    icon: const Icon(Icons.save_rounded, size: 16),
-                    label: const Text('Guardar token Kaggle',
-                        style: TextStyle(fontSize: 11)),
                   ),
                   _seccionTitulo('Límites de caché', Icons.tune_rounded),
                   Text('Trozos por molde: ${fmtBytes(_limiteTrozosKb * 1024)} '

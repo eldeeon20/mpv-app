@@ -932,7 +932,7 @@ class Indice {
     required String secret,
     String? id,
   }) async {
-    if (!{'telegram_bot', 'huggingface'}.contains(provider)) {
+    if (!{'telegram_bot', 'huggingface', 'kaggle'}.contains(provider)) {
       throw ArgumentError.value(provider, 'provider', 'Proveedor inválido');
     }
     if (name.trim().isEmpty ||
@@ -1145,11 +1145,23 @@ class Indice {
       String pass) async {
     final caja = await _caja(pass);
     try {
-      final r = caja.db.select('SELECT username, key FROM kaggle_config LIMIT 1;');
-      if (r.isEmpty) return (username: '', key: '');
+      // Primero las cuentas nuevas (cloud_accounts), después el token
+      // único viejo (kaggle_config) para no perder lo ya guardado.
+      final r = caja.db.select(
+          "SELECT destination, secret FROM cloud_accounts "
+          "WHERE provider = 'kaggle' ORDER BY name LIMIT 1;");
+      if (r.isNotEmpty) {
+        return (
+          username: '${r.first['destination'] ?? ''}',
+          key: '${r.first['secret'] ?? ''}',
+        );
+      }
+      final viejo =
+          caja.db.select('SELECT username, key FROM kaggle_config LIMIT 1;');
+      if (viejo.isEmpty) return (username: '', key: '');
       return (
-        username: '${r.first['username'] ?? ''}',
-        key: '${r.first['key'] ?? ''}',
+        username: '${viejo.first['username'] ?? ''}',
+        key: '${viejo.first['key'] ?? ''}',
       );
     } finally {
       caja.cerrar();
