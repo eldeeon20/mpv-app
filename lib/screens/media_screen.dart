@@ -145,75 +145,89 @@ class _MediaScreenState extends State<MediaScreen> {
   Widget _buildNow() {
     final mp = widget.mediaPlayer;
     final fav = mp.isCurrentFavorite;
+    final titulo =
+        mp.current.isEmpty ? 'Nada en reproducción' : _titleOf(mp.current);
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_hasVideo)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Paleta.visor,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Paleta.borde(context)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.18),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6),
-                    ),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: _hasVideo ? Paleta.visor : null,
+                gradient: _hasVideo
+                    ? null
+                    : LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Paleta.acentoSuave(context),
+                          Paleta.tarjeta(context),
+                        ],
+                      ),
+                border: Border.all(color: Paleta.borde(context)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.18),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: AspectRatio(
+                aspectRatio: 16 / 10,
+                child: _hasVideo
+                    ? Video(controller: mp.videoController)
+                    : Center(
+                        child: Icon(Icons.graphic_eq_rounded,
+                            size: 64, color: Paleta.acento(context)),
+                      ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(titulo,
+                        style: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: 2),
+                    Text(mp.status,
+                        style: TextStyle(
+                            fontSize: 11, color: Paleta.suave(context)),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
                   ],
                 ),
-                child: AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: Video(controller: mp.videoController),
-                ),
               ),
-            )
-          else
-            Container(
-              height: 120,
-              decoration: BoxDecoration(
-                color: Paleta.oscuro(context)
-                    ? const Color(0xFF111D2D)
-                    : const Color(0xFFE8EEF5),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Paleta.borde(context)),
+              IconButton(
+                tooltip: fav ? 'Quitar de favoritos' : 'Marcar favorito',
+                onPressed: () async {
+                  await mp.toggleCurrentFavorite();
+                  if (mounted) setState(() {});
+                },
+                icon: Icon(
+                    fav ? Icons.star_rounded : Icons.star_border_rounded,
+                    color: fav ? Colors.amber : Paleta.suave(context)),
               ),
-              child: Icon(Icons.music_note,
-                  size: 56, color: Paleta.suave(context)),
-            ),
-          const SizedBox(height: 8),
-          Text(mp.status,
-              style: TextStyle(fontSize: 13, color: Paleta.suave(context))),
-          if (mp.current.isNotEmpty)
-            Row(
-              children: [
-                Expanded(
-                  child: Text(_titleOf(mp.current),
-                      style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.bold),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis),
-                ),
-                IconButton(
-                  tooltip: fav ? 'Quitar de favoritos' : 'Marcar favorito',
-                  onPressed: () async {
-                    await mp.toggleCurrentFavorite();
-                    if (mounted) setState(() {});
-                  },
-                  icon: Icon(fav ? Icons.star : Icons.star_border,
-                      color: fav ? Colors.amber : Paleta.suave(context)),
-                ),
-                IconButton(
-                  tooltip: 'Agregar a lista',
-                  onPressed: () => _dialogoAgregarALista(context, mp.current),
-                  icon: Icon(Icons.playlist_add, color: Paleta.suave(context)),
-                ),
-              ],
-            ),
+              IconButton(
+                tooltip: 'Agregar a lista',
+                onPressed: mp.current.isEmpty
+                    ? null
+                    : () => _dialogoAgregarALista(context, mp.current),
+                icon: Icon(Icons.playlist_add_rounded,
+                    color: Paleta.suave(context)),
+              ),
+            ],
+          ),
           StreamBuilder<Duration>(
             stream: mp.durationStream,
             initialData: mp.duration,
@@ -262,34 +276,49 @@ class _MediaScreenState extends State<MediaScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              FilledButton.icon(
+              IconButton.filledTonal(
+                tooltip: 'Anterior',
+                onPressed: mp.queueLength > 1 ? () => mp.previous() : null,
+                icon: const Icon(Icons.skip_previous_rounded),
+              ),
+              const SizedBox(width: 14),
+              IconButton.filled(
+                tooltip: _playing ? 'Pausa' : 'Reproducir',
+                onPressed: () => mp.playOrPause(),
+                iconSize: 40,
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(68, 68),
+                  backgroundColor: Paleta.acento(context),
+                ),
+                icon: Icon(_playing
+                    ? Icons.pause_rounded
+                    : Icons.play_arrow_rounded),
+              ),
+              const SizedBox(width: 14),
+              IconButton.filledTonal(
+                tooltip: 'Siguiente',
+                onPressed: mp.queueLength > 1 ? () => mp.next() : null,
+                icon: const Icon(Icons.skip_next_rounded),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              OutlinedButton.icon(
                 onPressed: () => mp.pickAndPlay(),
-                icon: const Icon(Icons.folder_open),
+                icon: const Icon(Icons.folder_open_rounded, size: 18),
                 label: const Text('Abrir lista'),
               ),
-              const SizedBox(width: 12),
-              if (mp.queueLength > 1) ...[
-                IconButton(
-                  onPressed: () => mp.previous(),
-                  icon: const Icon(Icons.skip_previous, size: 32),
-                ),
-                Text('${mp.queueIndex + 1}/${mp.queueLength}',
+              const Spacer(),
+              if (mp.queueLength > 1)
+                Text('${mp.queueIndex + 1} / ${mp.queueLength}',
                     style: TextStyle(
                         fontSize: 12, color: Paleta.suave(context))),
-                IconButton(
-                  onPressed: () => mp.next(),
-                  icon: const Icon(Icons.skip_next, size: 32),
-                ),
-                const SizedBox(width: 8),
-              ],
               IconButton(
-                onPressed: () => mp.playOrPause(),
-                icon: Icon(_playing ? Icons.pause : Icons.play_arrow,
-                    size: 32),
-              ),
-              IconButton(
+                tooltip: 'Detener',
                 onPressed: () => mp.stop(),
-                icon: const Icon(Icons.stop, size: 32),
+                icon: const Icon(Icons.stop_circle_outlined),
               ),
             ],
           ),
