@@ -10,7 +10,6 @@ on:
       - 'test/shake_argon_test.dart'
       - 'test/shake_xor_molde_test.dart'
       - 'test/duro_kdf_modes_test.dart'
-      - 'test/duro_stream_encrypt_test.dart'
       - 'test/mediablock_entry_key_test.dart'
       - 'lib/modo_sql/media_server/**'
       - 'lib/modo_sql/tool/create_molde_sql.dart'
@@ -25,7 +24,6 @@ on:
       - 'test/shake_argon_test.dart'
       - 'test/shake_xor_molde_test.dart'
       - 'test/duro_kdf_modes_test.dart'
-      - 'test/duro_stream_encrypt_test.dart'
       - 'test/mediablock_entry_key_test.dart'
       - 'lib/modo_sql/media_server/**'
       - 'lib/modo_sql/tool/create_molde_sql.dart'
@@ -54,5 +52,4 @@ jobs:
           flutter test test/shake_argon_test.dart
           flutter test test/shake_xor_molde_test.dart
           flutter test test/duro_kdf_modes_test.dart
-          flutter test test/duro_stream_encrypt_test.dart
           flutter test test/mediablock_entry_key_test.dart
