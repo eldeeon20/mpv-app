@@ -65,6 +65,9 @@ class MediaBlockP2P {
 
   void _escucharSocket(WebSocket ws) {
     _ws = ws;
+    // Ping periódico: mantiene vivo el TCP y detecta un peer muerto
+    // (sin esto la conexión queda "abierta" pero no responde).
+    ws.pingInterval = const Duration(seconds: 20);
     _emitir('conectado');
     ws.listen(
       (m) {
@@ -96,7 +99,7 @@ class MediaBlockP2P {
           if (!c.isCompleted) c.completeError(StateError('conexión cerrada'));
         }
         _pendientes.clear();
-        _emitir('cerrado');
+        _emitir('cerrado (código ${ws.closeCode ?? '?'})');
       },
       onError: (e) => _emitir('error: $e'),
     );
