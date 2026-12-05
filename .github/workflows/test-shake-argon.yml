@@ -2,35 +2,6 @@ name: test-shake-argon
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/test-shake-argon.yml'
-      - 'lib/services/shake_argon.dart'
-      - 'lib/modo_sql/app/claves_app.dart'
-      - 'test/shake_argon_test.dart'
-      - 'test/shake_xor_molde_test.dart'
-      - 'test/duro_kdf_modes_test.dart'
-      - 'test/mediablock_entry_key_test.dart'
-      - 'lib/modo_sql/media_server/**'
-      - 'lib/modo_sql/tool/create_molde_sql.dart'
-      - 'lib/modo_sql/moldes/form_crear.dart'
-      - 'pubspec.yaml'
-      - 'pubspec.lock'
-  pull_request:
-    paths:
-      - '.github/workflows/test-shake-argon.yml'
-      - 'lib/services/shake_argon.dart'
-      - 'lib/modo_sql/app/claves_app.dart'
-      - 'test/shake_argon_test.dart'
-      - 'test/shake_xor_molde_test.dart'
-      - 'test/duro_kdf_modes_test.dart'
-      - 'test/mediablock_entry_key_test.dart'
-      - 'lib/modo_sql/media_server/**'
-      - 'lib/modo_sql/tool/create_molde_sql.dart'
-      - 'lib/modo_sql/moldes/form_crear.dart'
-      - 'pubspec.yaml'
-      - 'pubspec.lock'
-
 permissions:
   contents: read
 

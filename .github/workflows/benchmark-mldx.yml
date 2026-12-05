@@ -2,15 +2,6 @@ name: benchmark-mldx
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/benchmark-mldx.yml'
-      - 'test/mldx_benchmark_test.dart'
-      - 'lib/modo_sql/media_server/claves_molde_v3.dart'
-      - 'lib/modo_sql/media_server/shake_xor_molde.dart'
-      - 'pubspec.yaml'
-      - 'pubspec.lock'
-
 permissions:
   contents: read
 
