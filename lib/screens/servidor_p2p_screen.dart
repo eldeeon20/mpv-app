@@ -94,14 +94,19 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         throw 'puerto inválido';
       }
       await _p2p.escuchar(puerto);
-      if (mounted) setState(() => _conectado = true);
+      final local = await Upnp.ipLocal();
+      if (!mounted) return;
+      setState(() {
+        _conectado = true;
+        _estados = {..._estados, 'lan': 'ws://$local:$puerto/ws'};
+      });
       // Si el router soporta UPnP, abre el puerto solo.
       try {
         final ext = await Upnp.abrirPuerto(puerto);
         if (!mounted) return;
         if (ext == null) {
-          setState(() =>
-              _aviso = 'UPnP no disponible: abrí el puerto $puerto a mano');
+          setState(() => _aviso =
+              'UPnP no disponible: usá la IP local o abrí el puerto $puerto a mano');
         } else {
           setState(() => _estados = {
                 ..._estados,

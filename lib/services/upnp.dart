@@ -17,11 +17,18 @@ class Upnp {
   /// Pide un mapeo puerto externo -> puerto interno de este dispositivo.
   /// Devuelve (ip externa, puerto) o null si el router no lo permite.
   static Future<({String ip, int puerto})?> abrirPuerto(int puerto) async {
-    final location = await _buscar();
-    if (location == null) return null;
-    final servicio = await _servicio(location);
+    final locations = await _buscar();
+    Map<String, String>? servicio;
+    for (final location in locations) {
+      try {
+        servicio = await _servicio(location);
+      } catch (_) {
+        servicio = null;
+      }
+      if (servicio != null) break;
+    }
     if (servicio == null) return null;
-    final local = await _ipLocal();
+    final local = await ipLocal();
     await _soap(servicio['control']!, servicio['tipo']!, 'AddPortMapping', {
       'NewRemoteHost': '',
       'NewExternalPort': '$puerto',
@@ -44,36 +51,42 @@ class Upnp {
     return (ip: ip, puerto: puerto);
   }
 
-  /// SSDP M-SEARCH: encuentra la URL del dispositivo IGD.
-  static Future<Uri?> _buscar() async {
+  /// SSDP M-SEARCH con varios ST (algunos routers contestan a uno solo):
+  /// junta todas las LOCATION durante 3 s.
+  static Future<List<Uri>> _buscar() async {
     final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
     socket.broadcastEnabled = true;
-    final pedido = 'M-SEARCH * HTTP/1.1\r\n'
-        'HOST: $_multicast:$_puertoSsdp\r\n'
-        'MAN: "ssdp:discover"\r\n'
-        'MX: 2\r\n'
-        'ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n'
-        '\r\n';
-    socket.send(utf8.encode(pedido), InternetAddress(_multicast), _puertoSsdp);
-
-    final encontrado = Completer<Uri?>();
+    for (final st in const [
+      'urn:schemas-upnp-org:device:InternetGatewayDevice:1',
+      'urn:schemas-upnp-org:service:WANIPConnection:1',
+      'urn:schemas-upnp-org:service:WANPPPConnection:1',
+      'ssdp:all',
+    ]) {
+      final pedido = 'M-SEARCH * HTTP/1.1\r\n'
+          'HOST: $_multicast:$_puertoSsdp\r\n'
+          'MAN: "ssdp:discover"\r\n'
+          'MX: 2\r\n'
+          'ST: $st\r\n'
+          '\r\n';
+      socket.send(
+          utf8.encode(pedido), InternetAddress(_multicast), _puertoSsdp);
+    }
+    final vistos = <Uri>[];
     final suscripcion = socket.listen((evento) {
       if (evento != RawSocketEvent.read) return;
       final datagrama = socket.receive();
       if (datagrama == null) return;
       final texto = latin1.decode(datagrama.data);
       final m = RegExp(r'(?im)^location:\s*(\S+)\s*$').firstMatch(texto);
-      if (m != null && !encontrado.isCompleted) {
-        encontrado.complete(Uri.parse(m.group(1)!.trim()));
+      if (m != null) {
+        final u = Uri.parse(m.group(1)!.trim());
+        if (!vistos.contains(u)) vistos.add(u);
       }
     });
-    final location = await encontrado.future.timeout(
-      const Duration(seconds: 3),
-      onTimeout: () => null,
-    );
+    await Future<void>.delayed(const Duration(seconds: 3));
     await suscripcion.cancel();
     socket.close();
-    return location;
+    return vistos;
   }
 
   /// Lee el XML del dispositivo y ubica el servicio WANIPConnection.
@@ -128,7 +141,8 @@ class Upnp {
     return r.body;
   }
 
-  static Future<String> _ipLocal() async {
+  /// IP IPv4 del dispositivo en la red local.
+  static Future<String> ipLocal() async {
     final interfaces = await NetworkInterface.list(
         type: InternetAddressType.IPv4, includeLoopback: false);
     for (final i in interfaces) {
