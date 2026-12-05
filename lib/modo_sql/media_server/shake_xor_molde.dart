@@ -147,9 +147,9 @@ class ShakeXorMolde {
     final body = <String, Object?>{
       'version': version,
       'count': files.length,
-      // v4: el salt de cada archivo viaja solo dentro de este
-      // manifiesto cifrado.
-      'saltInline': true,
+      // v4: el salt de cada archivo viaja SOLO dentro de este
+      // manifiesto cifrado; no hay salt en claro al inicio de los datos.
+      'saltInline': false,
       'files': files,
     };
     return Uint8List.fromList(utf8.encode(jsonEncode(body)));
