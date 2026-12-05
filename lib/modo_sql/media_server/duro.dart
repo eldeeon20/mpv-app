@@ -81,7 +81,6 @@ class Duro {
   static Future<({int bytes, String sha256})> cifrarArchivoADiscoHilo({
     required Uint8List claveArchivo,
     required String passphrase,
-    required Uint8List sal,
     required int fileIndex,
     required int trozoClaro,
     required String origen,
@@ -104,7 +103,6 @@ class Duro {
     final r = await Isolate.run(() => _cifrarArchivoADisco({
           'clave': claveArchivo,
           'passphrase': passphrase,
-          'sal': sal,
           'salArchivo': salArchivo,
           'escribirSal': escribirSal,
           'fileIndex': fileIndex,

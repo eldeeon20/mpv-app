@@ -661,7 +661,6 @@ class CreateMoldeSql {
             final r = await Duro.cifrarArchivoADiscoHilo(
               claveArchivo: j['clave'] as Uint8List,
               passphrase: j['passphrase'] as String,
-              sal: j['sal'] as Uint8List,
               fileIndex: j['fileIndex'] as int,
               trozoClaro: j['trozo'] as int,
               origen: j['origen'] as String,
