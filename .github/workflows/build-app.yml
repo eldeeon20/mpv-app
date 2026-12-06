@@ -27,6 +27,9 @@ jobs:
           - target: windows
             os: windows-latest
             command: flutter build windows --release
+          - target: linux
+            os: ubuntu-latest
+            command: flutter build linux --release
 
     steps:
       - name: Free disk space
@@ -69,9 +72,15 @@ jobs:
                 exit 1
               fi
             done
-          else
+          elif [ "${{ matrix.target }}" = "windows" ]; then
             if [ ! -f "rust_builder/windows/prebuilt/rust_lib_pr_app.dll" ]; then
               echo "Falta rust_builder/windows/prebuilt/rust_lib_pr_app.dll"
+              echo "Corré primero el workflow 'rust-lib'."
+              exit 1
+            fi
+          else
+            if [ ! -f "rust_builder/linux/prebuilt/librust_lib_pr_app.so" ]; then
+              echo "Falta rust_builder/linux/prebuilt/librust_lib_pr_app.so"
               echo "Corré primero el workflow 'rust-lib'."
               exit 1
             fi
@@ -162,6 +171,18 @@ jobs:
         if: matrix.target == 'windows'
         run: flutter config --enable-windows-desktop
 
+      # Deps del escritorio Linux (Ubuntu 24.04 del runner).
+      - name: Instalar deps de Flutter Linux
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgtk-3-dev liblzma-dev \
+            libmpv-dev mpv pkg-config clang cmake
+
+      - name: Enable Linux desktop
+        if: matrix.target == 'linux'
+        run: flutter config --enable-linux-desktop
+
       # media_kit baja dos .7z desde GitHub y valida MD5 en CMake; si el
       # CDN devuelve un archivo parcial, el build muere con "Integrity
       # check failed". Se pre-descargan con reintento y se dejan donde
@@ -224,4 +245,5 @@ jobs:
           path: |
             build/app/outputs/flutter-apk/*.apk
             build/windows/x64/runner/Release/**
+            build/linux/x64/release/bundle/**
           if-no-files-found: error

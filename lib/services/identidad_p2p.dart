@@ -1,0 +1,143 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
+
+import '../src/rust/api/nostrn_gestion.dart' as nostr;
+import '../src/rust/api/pkarr.dart' as pkarr;
+
+/// Identidad del servidor P2P: claves Pkarr y Nostr, anuncio de la IP del
+/// WebSocket en Pkarr y respuesta a DMs que traigan la pass master.
+///
+/// Las claves se guardan CIFRADAS con la pass master (Pkarr en su archivo,
+/// Nostr en su cuenta); la master es la que el usuario define en la
+/// pantalla del servidor. Nada se guarda en claro.
+class IdentidadP2P {
+  IdentidadP2P._();
+  static final instancia = IdentidadP2P._();
+
+  static const relaysPkarr = ['https://relay.pkarr.org', 'https://d.pkarr.org'];
+  static const relaysNostr = [
+    'wss://relay.damus.io',
+    'wss://nos.lol',
+    'wss://relay.nostr.band',
+  ];
+  static const ttlAnuncio = 1800; // 30 min: se renueva con la IP
+
+  String _pkarrPublica = '';
+  String _nostrPublica = '';
+
+  String get pkarrPub => _pkarrPublica;
+  String get npub => _nostrPublica;
+
+  nostr.GestionViva? _viva;
+  Timer? _timerIp;
+  Timer? _timerDm;
+  String _ultimaIp = '';
+
+  bool get activo => _viva != null;
+
+  Future<Directory> _dir() async {
+    final base = await getApplicationSupportDirectory();
+    final dir = Directory('${base.path}/p2p_identidad');
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  Future<Directory> _dirNostr() async {
+    final dir = Directory('${(await _dir()).path}/nostr');
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// Carga las claves con [master]; si no existen, las crea.
+  Future<void> asegurar(String master) async {
+    if (master.isEmpty) {
+      throw ArgumentError('falta la pass master');
+    }
+    final dir = await _dir();
+    _pkarrPublica = await pkarr.pkarrHasSavedKey(dir: dir.path)
+        ? (await pkarr.pkarrLoadEncrypted(pin: master, dir: dir.path)).pubkey
+        : (await pkarr.pkarrGenerateEncrypted(pin: master, dir: dir.path))
+            .pubkey;
+    final dirN = await _dirNostr();
+    _nostrPublica = await nostr.gestionHayCuenta(dir: dirN.path)
+        ? (await nostr.gestionCargarCuenta(pin: master, dir: dirN.path)).npub
+        : (await nostr.gestionCrearCuenta(
+                pin: master, dir: dirN.path, nombre: 'p2p'))
+            .npub;
+  }
+
+  /// Publica [url] como TXT `ws` en Pkarr (si cambió desde la última vez).
+  Future<void> publicarIp(String master, String url) async {
+    if (url.isEmpty || url == _ultimaIp) return;
+    final dir = await _dir();
+    await pkarr.pkarrPublish(
+      pin: master,
+      dir: dir.path,
+      name: 'ws',
+      value: url,
+      ttl: ttlAnuncio,
+      mode: 'both',
+      relays: relaysPkarr,
+    );
+    _ultimaIp = url;
+  }
+
+  /// Lee el TXT `ws` de un pkarr público (zbase32).
+  Future<List<String>> resolver(String pkarrPub) => pkarr.pkarrResolve(
+        pubkeyZbase32: pkarrPub,
+        mode: 'both',
+        relays: relaysPkarr,
+        policy: 'network_only',
+      );
+
+  /// Arranca: publica la IP y escucha DMs. [urlActual] devuelve la URL del
+  /// WS vigente. Si un DM trae `{"pass": master}`, responde `{"ws": url}`.
+  Future<void> iniciar(String master, String Function() urlActual) async {
+    await asegurar(master);
+    await publicarIp(master, urlActual());
+
+    final cuenta =
+        await nostr.gestionCargarCuenta(pin: master, dir: (await _dirNostr()).path);
+    final viva = await nostr.gestionNew(nsec: cuenta.nsec);
+    await viva.addRelays(dmRelays: relaysNostr, readRelays: relaysNostr);
+    await viva.subscribe(nSeconds: 0, nLimit: 50);
+    _viva = viva;
+
+    _timerDm = Timer.periodic(const Duration(seconds: 15),
+        (_) => _procesarDms(master, urlActual));
+    _timerIp = Timer.periodic(const Duration(minutes: 30),
+        (_) => publicarIp(master, urlActual()));
+  }
+
+  Future<void> _procesarDms(
+      String master, String Function() urlActual) async {
+    final viva = _viva;
+    if (viva == null) return;
+    final items = await viva.pollBandeja();
+    for (final item in items) {
+      try {
+        final j = jsonDecode(item.content) as Map<String, dynamic>;
+        if ('${j['pass'] ?? ''}' != master) continue;
+        final url = urlActual();
+        if (url.isEmpty) continue;
+        await viva.setPeer(npub: item.senderNpub);
+        await viva.send(content: jsonEncode({'ws': url}));
+      } catch (_) {}
+    }
+  }
+
+  Future<void> detener() async {
+    _timerIp?.cancel();
+    _timerDm?.cancel();
+    _timerIp = null;
+    _timerDm = null;
+    final viva = _viva;
+    _viva = null;
+    try {
+      await viva?.disconnect();
+    } catch (_) {}
+  }
+}

@@ -231,10 +231,52 @@ jobs:
           path: rust_builder/windows/prebuilt/*.dll
           if-no-files-found: error
 
+  # -------------------------------------------------------------------- linux
+  linux:
+    name: rust-linux
+    needs: [codegen]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Bajar bindings FRB (frb_generated.rs)
+        uses: actions/download-artifact@v5
+        with:
+          name: frb-bindings
+          path: .
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-rustlib-${{ runner.os }}-${{ hashFiles('rust/Cargo.toml') }}
+          restore-keys: cargo-rustlib-${{ runner.os }}-
+
+      - name: Compilar Rust Linux (release, x64)
+        working-directory: rust
+        run: cargo build --release
+
+      - name: Copiar .so al plugin Linux
+        run: |
+          mkdir -p rust_builder/linux/prebuilt
+          cp rust/target/release/librust_lib_pr_app.so rust_builder/linux/prebuilt/
+          ls -la rust_builder/linux/prebuilt
+
+      - name: Upload .so Linux
+        uses: actions/upload-artifact@v5
+        with:
+          name: linux-so
+          path: rust_builder/linux/prebuilt/*.so
+          if-no-files-found: error
+
   # ------------------------------------------------------------------- commit
   commit:
     name: commit-rust
-    needs: [android, windows]
+    needs: [android, windows, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -251,6 +293,12 @@ jobs:
           name: windows-dll
           path: rust_builder/windows/prebuilt
 
+      - name: Bajar .so Linux
+        uses: actions/download-artifact@v5
+        with:
+          name: linux-so
+          path: rust_builder/linux/prebuilt
+
       - name: Bajar bindings FRB
         uses: actions/download-artifact@v5
         with:
@@ -263,10 +311,11 @@ jobs:
           git config user.email "rust-lib-bot@users.noreply.github.com"
           git add -f rust_builder/android/src/main/jniLibs
           git add -f rust_builder/windows/prebuilt
+          git add -f rust_builder/linux/prebuilt
           git add -f lib/src/rust rust/src/frb_generated.rs
           if git diff --cached --quiet; then
             echo "Sin cambios: el .so/.dll/bindings ya estan al dia"
           else
-            git commit -m "chore(rust): prebuilt android .so + windows .dll + bindings"
+            git commit -m "chore(rust): prebuilt android .so + windows .dll + linux .so + bindings"
             git push
           fi

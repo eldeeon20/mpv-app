@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../app/paleta.dart';
+import '../services/identidad_p2p.dart';
 import '../services/mediablock_p2p.dart';
 import '../services/settings.dart';
 import '../services/upnp.dart';
@@ -28,6 +29,9 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _accesoCtrl = TextEditingController();
   final _nombreCtrl = TextEditingController();
   List<Map<String, dynamic>> _servidores = [];
+  bool _anunciando = false;
+  String _pkarrPub = '';
+  String _npub = '';
   StreamSubscription<dynamic>? _sub;
   StreamSubscription<Map<String, String>>? _subEstados;
   Map<String, String> _estados = {'ws': 'desconectado'};
@@ -194,6 +198,55 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     Settings.instance.p2pServers = servidores;
     await Settings.instance.save();
     if (mounted) setState(() => _servidores = servidores);
+  }
+
+  /// Crea/carga claves con la master y publica la IP / escucha DMs.
+  Future<void> _toggleAnuncio(bool on) async {
+    final master = _pinCtrl.text.trim();
+    if (master.isEmpty) {
+      setState(() => _aviso = 'poné la pass master primero');
+      return;
+    }
+    try {
+      if (on) {
+        await IdentidadP2P.instancia.iniciar(
+            master, () => _estados['wan'] ?? _estados['lan'] ?? '');
+      } else {
+        await IdentidadP2P.instancia.detener();
+      }
+      if (!mounted) return;
+      setState(() {
+        _anunciando = on;
+        _pkarrPub = IdentidadP2P.instancia.pkarrPub;
+        _npub = IdentidadP2P.instancia.npub;
+        _aviso = on ? 'anunciando IP en Pkarr y escuchando DMs' : null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _aviso = 'ERROR identidad: $e');
+    }
+  }
+
+  Widget _publica(String nombre, String valor) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(children: [
+        SizedBox(
+            width: 44,
+            child: Text(nombre, style: const TextStyle(fontSize: 11))),
+        Expanded(
+          child: SelectableText(valor,
+              maxLines: 1,
+              style:
+                  const TextStyle(fontSize: 11, fontFamily: 'monospace')),
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          tooltip: 'Copiar $nombre',
+          icon: const Icon(Icons.copy_rounded, size: 16),
+          onPressed: () => _copiar(valor),
+        ),
+      ]),
+    );
   }
 
   Future<void> _copiar(String texto) async {
@@ -392,6 +445,34 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
               onPressed:
                   _autenticado || !_p2p.conectado ? null : _autenticar,
               child: Text(_autenticado ? 'Autenticado' : 'Entrar'),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    const Expanded(
+                      child: Text('Identidad P2P (Pkarr + Nostr)',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                    Switch(value: _anunciando, onChanged: _toggleAnuncio),
+                  ]),
+                  if (_pkarrPub.isEmpty && _npub.isEmpty)
+                    Text(
+                        'Activá para crear/cargar tus claves con la pass master.',
+                        style: TextStyle(
+                            fontSize: 11, color: Paleta.suave(context)))
+                  else ...[
+                    _publica('Pkarr', _pkarrPub),
+                    _publica('Nostr', _npub),
+                  ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 10),
