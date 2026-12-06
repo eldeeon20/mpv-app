@@ -145,6 +145,47 @@ class MediaBlockP2P {
     }
   }
 
+  /// Autentica al server: le pide firmar un nonce y verifica la firma
+  /// Ed25519 contra la clave fijada ([pubEsperada]). Devuelve su pub.
+  Future<String> certificar({String? pubEsperada}) async {
+    // En modo escuchar el hello llega cuando la VM se conecta.
+    for (var i = 0; i < 50 && serverPub.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (serverPub.isEmpty) {
+      throw StateError('el server no anunció su clave pública');
+    }
+    if (pubEsperada != null &&
+        pubEsperada.isNotEmpty &&
+        pubEsperada != serverPub) {
+      throw StateError('la clave del server cambió (posible suplantación)');
+    }
+    final rnd = Random.secure();
+    final nonce = Uint8List.fromList(
+        List<int>.generate(32, (_) => rnd.nextInt(256)));
+    _proof = Completer<String>();
+    enviar({
+      'op': 'challenge',
+      'nonce': nonce.map((b) => b.toRadixString(16).padLeft(2, '0')).join(),
+    });
+    final sigHex = await _proof!.future.timeout(const Duration(seconds: 15));
+
+    Uint8List hexBytes(String h) => Uint8List.fromList([
+          for (var i = 0; i + 1 < h.length; i += 2)
+            int.parse(h.substring(i, i + 2), radix: 16),
+        ]);
+    final firma = Signature(
+      hexBytes(sigHex),
+      publicKey:
+          SimplePublicKey(hexBytes(serverPub), type: KeyPairType.ed25519),
+    );
+    if (!await Ed25519().verify(nonce, signature: firma)) {
+      throw StateError('la firma del server no es válida');
+    }
+    serverCertificado = true;
+    return serverPub;
+  }
+
   void enviar(Map<String, Object?> comando) {
     _ws?.add(jsonEncode(comando));
   }

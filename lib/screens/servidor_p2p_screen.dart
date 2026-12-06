@@ -30,6 +30,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _nombreCtrl = TextEditingController();
   List<Map<String, dynamic>> _servidores = [];
   bool _anunciando = false;
+  bool _certificando = false;
+  int? _servidorSel;
   String _pkarrPub = '';
   String _npub = '';
   String _serverName = '';
@@ -56,6 +58,14 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _sub = _p2p.mensajes.listen(_alMensaje);
     _subEstados = _p2p.estados.listen((e) {
       if (mounted) setState(() => _estados = e);
+      // Al conectarse el peer, se certifica la identidad del server.
+      if (e['ws'] == 'conectado' &&
+          !_p2p.serverCertificado &&
+          !_certificando) {
+        _certificando = true;
+        unawaited(_certificar(_claveServidor())
+            .whenComplete(() => _certificando = false));
+      }
     });
   }
 
@@ -213,6 +223,84 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     if (mounted) setState(() => _servidores = servidores);
   }
 
+  /// Identificador para fijar la clave del server: la URL, o el puerto
+  /// cuando la app escucha.
+  String _claveServidor() {
+    final url = _urlCtrl.text.trim();
+    return url.isNotEmpty ? url : 'escuchar:${_puertoCtrl.text.trim()}';
+  }
+
+  /// Verifica la firma del server y fija su clave (primera vez pregunta).
+  Future<void> _certificar(String clave) async {
+    String guardada = '';
+    for (final s in _servidores) {
+      if ('${s['url']}' == clave) guardada = '${s['pub'] ?? ''}';
+    }
+    try {
+      final pub = await _p2p.certificar(pubEsperada: guardada);
+      if (guardada.isEmpty) {
+        if (!mounted) return;
+        final confiar = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Servidor nuevo'),
+            content: Text(
+                'Clave pública del servidor:\n$pub\n\n'
+                '¿Confiar y guardarla? Si cambia después, se rechaza.'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Cancelar')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Confiar')),
+            ],
+          ),
+        );
+        if (confiar != true) {
+          await _p2p.cerrar();
+          if (mounted) {
+            setState(() {
+              _conectado = false;
+              _aviso = 'servidor no certificado: desconectado';
+            });
+          }
+          return;
+        }
+        final servidores = [
+          ...Settings.instance.p2pServers.where((s) => s['url'] != clave),
+          {'url': clave, 'pin': _pinCtrl.text.trim(), 'pub': pub},
+        ];
+        Settings.instance.p2pServers = servidores;
+        await Settings.instance.save();
+        if (mounted) setState(() => _servidores = servidores);
+      }
+      if (mounted) setState(() => _aviso = 'servidor certificado ✓');
+    } catch (e) {
+      await _p2p.cerrar();
+      if (mounted) {
+        setState(() {
+          _conectado = false;
+          _aviso = 'ERROR certificación: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _revocarServidor() async {
+    final i = _servidorSel;
+    if (i == null || i >= _servidores.length) return;
+    final servidores = [..._servidores]..removeAt(i);
+    Settings.instance.p2pServers = servidores;
+    await Settings.instance.save();
+    if (mounted) {
+      setState(() {
+        _servidores = servidores;
+        _servidorSel = null;
+      });
+    }
+  }
+
   /// Crea/carga claves con la master y publica la IP / escucha DMs.
   Future<void> _toggleAnuncio(bool on) async {
     final master = _pinCtrl.text.trim();
@@ -337,29 +425,41 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         const SizedBox(height: 12),
         if (!_conectado) ...[
           if (_servidores.isNotEmpty) ...[
-            DropdownButtonFormField<int>(
-              decoration: const InputDecoration(
-                labelText: 'Servidores guardados',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              items: [
-                for (var i = 0; i < _servidores.length; i++)
-                  DropdownMenuItem(
-                    value: i,
-                    child: Text('${_servidores[i]['url']}',
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12)),
+            Row(children: [
+              Expanded(
+                child: DropdownButtonFormField<int>(
+                  decoration: const InputDecoration(
+                    labelText: 'Servidores guardados',
+                    border: OutlineInputBorder(),
+                    isDense: true,
                   ),
-              ],
-              onChanged: (i) {
-                if (i == null) return;
-                setState(() {
-                  _urlCtrl.text = '${_servidores[i]['url']}';
-                  _pinCtrl.text = '${_servidores[i]['pin'] ?? ''}';
-                });
-              },
-            ),
+                  items: [
+                    for (var i = 0; i < _servidores.length; i++)
+                      DropdownMenuItem(
+                        value: i,
+                        child: Text(
+                            '${_servidores[i]['url']}'
+                            '${('${_servidores[i]['pub'] ?? ''}').isEmpty ? '' : ' ✓'}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12)),
+                      ),
+                  ],
+                  onChanged: (i) {
+                    if (i == null) return;
+                    setState(() {
+                      _servidorSel = i;
+                      _urlCtrl.text = '${_servidores[i]['url']}';
+                      _pinCtrl.text = '${_servidores[i]['pin'] ?? ''}';
+                    });
+                  },
+                ),
+              ),
+              IconButton(
+                tooltip: 'Revocar / olvidar servidor',
+                onPressed: _servidorSel == null ? null : _revocarServidor,
+                icon: const Icon(Icons.link_off_rounded),
+              ),
+            ]),
             const SizedBox(height: 6),
           ],
           const Text('Conectar a una URL (la app inicia):',
