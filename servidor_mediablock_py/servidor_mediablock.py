@@ -136,6 +136,10 @@ class Almacen:
         ruta = self._ruta(nombre)
         with ruta.open("rb") as f:
             f.seek(inicio)
+            # largo <= 0 = hasta el final (la app manda 0 cuando no lo
+            # conoce; antes devolvía 0 bytes).
+            if largo <= 0:
+                return f.read()
             return f.read(largo)
 
 
