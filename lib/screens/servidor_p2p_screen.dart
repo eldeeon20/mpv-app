@@ -57,6 +57,18 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _conectado = _p2p.conectado;
     _autenticado = _p2p.autenticado;
     _estados = _p2p.estadosActuales;
+    // Sin conexión viva: reconecta solo con el primer server guardado
+    // (la URL puede haber cambiado; la identidad se verifica igual).
+    if (!_conectado && _servidores.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final s = _servidores.first;
+        _urlCtrl.text = '${s['url']}';
+        _pinCtrl.text = '${s['pin'] ?? ''}';
+        _accesoCtrl.text = '${s['acceso'] ?? ''}';
+        unawaited(_conectar());
+      });
+    }
     _sub = _p2p.mensajes.listen(_alMensaje);
     _subEstados = _p2p.estados.listen((e) {
       if (mounted) {
