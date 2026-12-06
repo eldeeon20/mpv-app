@@ -140,12 +140,23 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   }
 
   Future<void> _conectar() async {
+    final texto = _urlCtrl.text.trim();
+    // Un servidor guardado puede tener `escuchar:<puerto>` como dirección:
+    // no es una URL de WebSocket, hay que escuchar en ese puerto.
+    if (texto.startsWith('escuchar:')) {
+      final puerto = int.tryParse(texto.split(':').last);
+      if (puerto != null) {
+        _puertoCtrl.text = '$puerto';
+        await _escuchar();
+        return;
+      }
+    }
     setState(() {
       _ocupado = true;
       _aviso = null;
     });
     try {
-      await _p2p.conectar(_urlCtrl.text);
+      await _p2p.conectar(texto);
       if (mounted) setState(() => _conectado = true);
     } catch (e) {
       if (mounted) setState(() => _aviso = 'ERROR: $e');
