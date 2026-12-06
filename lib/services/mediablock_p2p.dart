@@ -11,10 +11,13 @@ import 'package:cryptography/cryptography.dart';
 /// Mismo protocolo que el servidor: texto = JSON de control,
 /// binario = datos. El PIN se manda como primer mensaje.
 class ConexionP2P {
-  ConexionP2P({required this.clave});
+  ConexionP2P({required this.clave, this.onLog});
 
   /// Identificador local: URL, `escuchar:<puerto>` o el nombre del server.
   String clave;
+  final void Function(String)? onLog;
+
+  void _log(String linea) => onLog?.call('$clave: $linea');
 
   WebSocket? _ws;
   HttpServer? _http;
@@ -43,6 +46,7 @@ class ConexionP2P {
 
   void _emitir(String estado) {
     _estado = estado;
+    _log('estado: $estado');
     if (!_estados.isClosed) _estados.add(estadosActuales);
   }
 
@@ -89,7 +93,12 @@ class ConexionP2P {
             pub = '${json['pub'] ?? ''}';
             npub = '${json['npub'] ?? npub}';
             nombre = '${json['server'] ?? nombre}';
+            _log('hello server=$nombre pub=$pub npub=$npub');
             if (!_estados.isClosed) _estados.add(estadosActuales);
+          }
+          if (json['error'] != null) _log('error del server: ${json['error']}');
+          if (json['ok'] == true && json['server'] != null) {
+            _log('autenticado con $nombre');
           }
           if (op == 'proof') {
             final sig = '${json['sig'] ?? ''}';
@@ -117,9 +126,16 @@ class ConexionP2P {
           if (!c.isCompleted) c.completeError(StateError('conexión cerrada'));
         }
         _pendientes.clear();
-        _emitir('cerrado (código ${ws.closeCode ?? '?'})');
+        // Si seguimos escuchando, el estado no es "desconectado": el
+        // HttpServer sigue aceptando otra conexión del peer.
+        _emitir(_http != null
+            ? 'escuchando en ${_http!.port}'
+            : 'cerrado (código ${ws.closeCode ?? '?'})');
       },
-      onError: (e) => _emitir('error: $e'),
+      onError: (e) {
+        _log('error de socket: $e');
+        _emitir('error: $e');
+      },
     );
   }
 
@@ -226,6 +242,19 @@ class ConexionP2P {
     await _bajadaFin!.future.timeout(const Duration(minutes: 10));
   }
 
+  /// Corta solo el peer (WebSocket); el listener queda escuchando.
+  Future<void> cortarPeer() async {
+    final ws = _ws;
+    _ws = null;
+    autenticado = false;
+    try {
+      await ws?.close();
+    } catch (_) {}
+    _emitir(_http != null
+        ? 'escuchando en ${_http!.port}'
+        : 'desconectado');
+  }
+
   Future<void> cerrar() async {
     final ws = _ws;
     final http = _http;
@@ -259,12 +288,27 @@ class MediaBlockP2P {
   final _estados = StreamController<Map<String, String>>.broadcast();
   final _mensajes = StreamController<dynamic>.broadcast();
 
+  /// Últimos eventos de todas las conexiones (copiable desde la pantalla).
+  final List<String> log = [];
+
+  /// Anota una línea en el log visible/copiable.
+  void registrar(String linea) => _registrar(linea);
+
+  void _registrar(String linea) {
+    final t = DateTime.now().toIso8601String().substring(11, 19);
+    log.add('$t $linea');
+    while (log.length > 300) {
+      log.removeAt(0);
+    }
+  }
+
   ConexionP2P? get activa => activaId == null ? null : conexiones[activaId];
 
   /// Crea (o reusa) la conexión para [clave] y la deja activa.
   ConexionP2P usar(String clave) {
     final c = conexiones.putIfAbsent(clave, () {
-      final nueva = ConexionP2P(clave: clave);
+      _registrar('conexión creada: $clave');
+      final nueva = ConexionP2P(clave: clave, onLog: _registrar);
       nueva.estados.listen((e) {
         if (!_estados.isClosed) _estados.add(e);
       });
@@ -290,6 +334,9 @@ class MediaBlockP2P {
   }
 
   Future<void> cerrar() => activa?.cerrar() ?? Future.value();
+
+  /// Corta el peer de la conexión activa sin cerrar el listener.
+  Future<void> cortarPeer() => activa?.cortarPeer() ?? Future.value();
 
   Future<void> cerrarConexion(String clave) async {
     await conexiones[clave]?.cerrar();

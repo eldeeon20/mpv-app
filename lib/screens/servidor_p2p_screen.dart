@@ -63,7 +63,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final s = _servidores.first;
-        _urlCtrl.text = '${s['url']}';
+        _urlCtrl.text = '${s['url'] ?? ''}';
         _pinCtrl.text = '${s['pin'] ?? ''}';
         _accesoCtrl.text = '${s['acceso'] ?? ''}';
         unawaited(_conectar());
@@ -285,11 +285,12 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           ),
         );
         if (confiar != true) {
-          await _p2p.cerrar();
+          // Solo el peer: si estamos escuchando, seguimos escuchando.
+          await _p2p.cortarPeer();
           if (mounted) {
             setState(() {
               _conectado = false;
-              _aviso = 'servidor no certificado: desconectado';
+              _aviso = 'servidor no certificado: peer cortado';
             });
           }
           return;
@@ -400,6 +401,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       return;
     }
     try {
+      _p2p.registrar('identidad: ${on ? 'iniciando' : 'deteniendo'}');
       if (on) {
         await IdentidadP2P.instancia.iniciar(
             master, () => _estados['wan'] ?? _estados['lan'] ?? '');
@@ -413,7 +415,9 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         _npub = IdentidadP2P.instancia.npub;
         _aviso = on ? 'anunciando IP en Pkarr y escuchando DMs' : null;
       });
+      _p2p.registrar('identidad: ${on ? 'OK' : 'detenida'}');
     } catch (e) {
+      _p2p.registrar('identidad ERROR: $e');
       if (mounted) setState(() => _aviso = 'ERROR identidad: $e');
     }
   }
@@ -855,6 +859,38 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
             ),
           ]),
         ],
+        const SizedBox(height: 14),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 4, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  const Expanded(
+                    child: Text('Log de conexiones',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                  IconButton(
+                    tooltip: 'Copiar log',
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                    onPressed: () =>
+                        _copiar(_p2p.log.join('\n')),
+                  ),
+                ]),
+                SelectableText(
+                  _p2p.log.isEmpty
+                      ? 'Sin eventos.'
+                      : _p2p.log.reversed.take(40).toList().reversed
+                          .join('\n'),
+                  style: const TextStyle(
+                      fontSize: 10, fontFamily: 'monospace'),
+                ),
+              ],
+            ),
+          ),
+        ),
         if (_aviso != null) ...[
           const SizedBox(height: 10),
           Text(_aviso!, style: const TextStyle(color: Colors.red)),

@@ -311,6 +311,7 @@ class Indice {
       try {
         await caja.abrirRuta(f.path, clave: pass);
         _tabla(caja.db);
+
         return caja;
       } catch (_) {
         caja.cerrar();
@@ -320,6 +321,7 @@ class Indice {
     }
     await caja.abrir('indice', carpeta: carpeta.path, clave: pass);
     _tabla(caja.db);
+
     return caja;
   }
 

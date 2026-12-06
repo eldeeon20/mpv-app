@@ -37,6 +37,9 @@ class IdentidadP2P {
   Timer? _timerDm;
   String _ultimaIp = '';
 
+  /// Último evento del camino Nostr (para diagnosticar en pantalla).
+  String ultimoAviso = '';
+
   bool get activo => _viva != null;
 
   Future<Directory> _dir() async {
@@ -123,8 +126,12 @@ class IdentidadP2P {
     ];
     for (final item in items) {
       try {
+        ultimoAviso = 'DM de ${item.senderNpub}: ${item.content}';
         final j = jsonDecode(item.content) as Map<String, dynamic>;
-        if ('${j['pass'] ?? ''}' != master) continue;
+        if ('${j['pass'] ?? ''}' != master) {
+          ultimoAviso += ' | pass NO coincide';
+          continue;
+        }
         final hash = '${j['hash'] ?? ''}';
         if (hash.isNotEmpty) {
           // Mismo orden que el server:
@@ -133,13 +140,23 @@ class IdentidadP2P {
               .convert(utf8.encode(
                   '$_nostrPublica|${item.senderNpub}|$pub|$master'))
               .hex());
-          if (!esperado.contains(hash)) continue;
+          if (!esperado.contains(hash)) {
+            ultimoAviso += ' | hash NO coincide '
+                '(mío=$_nostrPublica pub=${pubs.join(",")})';
+            continue;
+          }
         }
         final url = urlActual();
-        if (url.isEmpty) continue;
+        if (url.isEmpty) {
+          ultimoAviso += ' | sin URL de WS';
+          continue;
+        }
         await viva.setPeer(npub: item.senderNpub);
         await viva.send(content: jsonEncode({'ws': url}));
-      } catch (_) {}
+        ultimoAviso += ' | RESPONDIDO $url';
+      } catch (e) {
+        ultimoAviso += ' | ERROR: $e';
+      }
     }
   }
 
