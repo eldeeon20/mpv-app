@@ -29,6 +29,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _pinCtrl = TextEditingController();
   final _accesoCtrl = TextEditingController();
   final _passIndiceCtrl = TextEditingController();
+  final _masterIdCtrl = TextEditingController();
   final _nombreCtrl = TextEditingController();
   List<Map<String, dynamic>> _servidores = [];
   bool _anunciando = false;
@@ -100,6 +101,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _pinCtrl.dispose();
     _accesoCtrl.dispose();
     _passIndiceCtrl.dispose();
+    _masterIdCtrl.dispose();
     _nombreCtrl.dispose();
     super.dispose();
   }
@@ -406,7 +408,9 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
 
   /// Crea/carga claves con la master y publica la IP / escucha DMs.
   Future<void> _toggleAnuncio(bool on) async {
-    final master = _pinCtrl.text.trim();
+    final master = _pinCtrl.text.trim().isNotEmpty
+        ? _pinCtrl.text.trim()
+        : _masterIdCtrl.text.trim();
     if (master.isEmpty) {
       setState(() => _aviso = 'poné la pass master primero');
       return;
@@ -769,6 +773,16 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                     ),
                     Switch(value: _anunciando, onChanged: _toggleAnuncio),
                   ]),
+                  if (!_anunciando)
+                    TextField(
+                      controller: _masterIdCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Pass master de la identidad',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
                   if (_pkarrPub.isEmpty && _npub.isEmpty)
                     Text(
                         'Activá para crear/cargar tus claves con la pass master.',
@@ -803,6 +817,14 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                         ),
                       ),
                   ],
+                  if (IdentidadP2P.instancia.ultimoAviso.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: SelectableText(
+                          IdentidadP2P.instancia.ultimoAviso,
+                          style: const TextStyle(
+                              fontSize: 10, fontFamily: 'monospace')),
+                    ),
                 ],
               ),
             ),
