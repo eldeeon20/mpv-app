@@ -2,29 +2,39 @@
 
 Servidor ciego de blobs para MediaBlock: guarda, lista, entrega por rangos
 y borra archivos `.mld` / `.db` por nombre, **sin llave y sin leer el
-contenido**. Se conecta con la app por WebRTC (data channel) y autentica
-con un PIN fijado al lanzarlo.
+contenido**. La app se conecta por WebSocket (TCP) y se autentica con dos
+passes; además el servidor demuestra su identidad firmando un nonce.
 
 ## Uso
 
 ```bash
-pip install aiohttp aiortc
-python servidor_mediablock.py --pin 4821 --carpeta ./datos
+pip install aiohttp cryptography
+python servidor_mediablock.py --pin <master> --acceso <pass de sesión> \
+    --carpeta ./datos --server-name mi-nube --puerto 9999
 ```
 
-- Señalización manual, sin servicios externos: el servidor imprime su
-  **oferta en base64** y espera que pegues la **respuesta en base64** de
-  la app (la app muestra la respuesta para copiar). Mismo formato en los
-  dos lados: `base64({"sdp": ..., "type": ...})`.
-- El PIN se valida en el primer mensaje del data channel; tras 5 fallos
-  cierra la conexión.
+- `--pin`: pass master (autoriza la conexión).
+- `--acceso`: pass de acceso por sesión (default: la master).
+- `--server-name`: nombre visible en la app.
+- `--conectar ws://ip-app:puerto/ws`: modo inverso (la VM sale; la app
+  escucha). Sin esto, escucha en `0.0.0.0:<puerto>`.
 
-## Protocolo (data channel)
+## Identidad del servidor
+
+Al arrancar se genera una vez `server_key.hex` (ed25519) en `--carpeta`.
+El servidor manda `hello` con su clave pública y firma el nonce que le
+manda la app (`challenge` → `proof`). La app fija esa clave la primera vez
+(pinning) y la rechaza si cambia. No es TLS: autentica al servidor, no
+cifra el canal.
+
+## Protocolo (WebSocket)
 
 Texto = JSON de control; binario = datos de la operación activa.
 
 ```json
-{"op":"auth","pin":"4821"}
+{"op":"hello","server":"mi-nube","pub":"<hex>"}
+{"op":"challenge","nonce":"<hex>"}      -> {"op":"proof","sig":"<hex>"}
+{"op":"auth","pin":"<master>","acceso":"<pass>"}
 {"op":"list"}
 {"op":"stat","name":"abc.mld"}
 {"op":"put","name":"abc.mld","size":123456}   -> luego los bytes
