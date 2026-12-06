@@ -21,7 +21,11 @@ python servidor_mediablock.py --pin <master> --acceso <pass de sesión> \
 
 ## Identidad del servidor
 
-Al arrancar se genera una vez `server_key.hex` (ed25519) en `--carpeta`.
+Al arrancar se genera una vez `server_key.hex` (ed25519) en
+`~/.mediablock/` (o `--key-file`), **fuera** de la carpeta de blobs: nunca
+se lista ni se puede bajar por el protocolo, y el nombre queda reservado.
+Si había una clave vieja en `--carpeta`, se migra y se borra.
+
 El servidor manda `hello` con su clave pública y firma el nonce que le
 manda la app (`challenge` → `proof`). La app fija esa clave la primera vez
 (pinning) y la rechaza si cambia. No es TLS: autentica al servidor, no

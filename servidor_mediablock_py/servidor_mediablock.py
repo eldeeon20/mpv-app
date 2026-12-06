@@ -35,6 +35,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 NOMBRE_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
+# Nunca se sirve ni se acepta por el protocolo: es material secreto.
+NOMBRE_RESERVADO = "server_key.hex"
 MAX_INTENTOS_PIN = 5
 TAM_CHUNK = 256 * 1024
 
@@ -44,15 +46,24 @@ def _igual(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode(), b.encode())
 
 
-def cargar_llave_servidor(carpeta: Path) -> Ed25519PrivateKey:
-    """Par de llaves del server: se genera una vez y queda en disco."""
-    carpeta.mkdir(parents=True, exist_ok=True)
-    ruta = carpeta / "server_key.hex"
-    if ruta.exists():
+def cargar_llave_servidor(carpeta: Path,
+                          ruta: Path | None = None) -> Ed25519PrivateKey:
+    """Par de llaves del server: una vez y FUERA de la carpeta de blobs.
+
+    Si existe la vieja `carpeta/server_key.hex` se migra y se borra: la
+    clave privada nunca debe poder listarse ni descargarse.
+    """
+    destino = ruta or (Path.home() / ".mediablock" / "server_key.hex")
+    vieja = carpeta / "server_key.hex"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    if not destino.exists() and vieja.exists():
+        destino.write_text(vieja.read_text().strip())
+        vieja.unlink()
+    if destino.exists():
         return Ed25519PrivateKey.from_private_bytes(
-            bytes.fromhex(ruta.read_text().strip()))
+            bytes.fromhex(destino.read_text().strip()))
     llave = Ed25519PrivateKey.generate()
-    ruta.write_text(llave.private_bytes(
+    destino.write_text(llave.private_bytes(
         serialization.Encoding.Raw,
         serialization.PrivateFormat.Raw,
         serialization.NoEncryption(),
@@ -75,7 +86,7 @@ class Almacen:
         self.carpeta.mkdir(parents=True, exist_ok=True)
 
     def _ruta(self, nombre: str) -> Path:
-        if not NOMBRE_VALIDO.match(nombre):
+        if not NOMBRE_VALIDO.match(nombre) or nombre == NOMBRE_RESERVADO:
             raise ValueError(f"nombre inválido: {nombre!r}")
         return self.carpeta / nombre
 
@@ -87,7 +98,9 @@ class Almacen:
                 "mtime": int(p.stat().st_mtime),
             }
             for p in sorted(self.carpeta.iterdir())
-            if p.is_file() and NOMBRE_VALIDO.match(p.name)
+            if p.is_file()
+            and NOMBRE_VALIDO.match(p.name)
+            and p.name != NOMBRE_RESERVADO
         ]
 
     def tamano(self, nombre: str) -> int:
@@ -308,13 +321,19 @@ def main():
     ap.add_argument("--puerto", type=int, default=8765)
     ap.add_argument("--server-name", default="server",
                     help="nombre visible del servidor (lo muestra la app)")
+    ap.add_argument("--key-file", default=None,
+                    help="dónde guardar la clave privada del server "
+                         "(default: ~/.mediablock/server_key.hex)")
     ap.add_argument("--conectar", default=None,
                     help="ws://ip-de-la-app:puerto/ws (modo inverso: "
                          "la VM se conecta a la app; no escucha)")
     args = ap.parse_args()
     acceso = args.acceso or args.pin
     almacen = Almacen(Path(args.carpeta))
-    llave = cargar_llave_servidor(Path(args.carpeta))
+    llave = cargar_llave_servidor(
+        Path(args.carpeta),
+        Path(args.key_file) if args.key_file else None,
+    )
     print(f"server pub (certificado): {publica_hex(llave)}", flush=True)
     try:
         if args.conectar:
