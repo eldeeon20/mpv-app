@@ -81,6 +81,16 @@ def hash_servidor(npub_app: str, npub_server: str, pub_ws: str,
         f"{npub_app}|{npub_server}|{pub_ws}|{master}".encode()).hexdigest()
 
 
+def leer_id_pendiente() -> str:
+    """Id acordado por Nostr (lo escribe pedir_ws.py); se consume una vez."""
+    ruta = Path.home() / ".mediablock" / "id_pendiente"
+    if not ruta.exists():
+        return ""
+    valor = ruta.read_text().strip()
+    ruta.unlink(missing_ok=True)
+    return valor
+
+
 def publica_hex(llave: Ed25519PrivateKey) -> str:
     return llave.public_key().public_bytes(
         serialization.Encoding.Raw,
@@ -279,6 +289,9 @@ async def conectar(url: str, almacen: Almacen, master: str,
         async with sesion_http.ws_connect(url) as ws:
             print(f"[ws] conectado a {url}", flush=True)
             sesion = Sesion(ws, almacen, master, acceso, nombre, llave)
+            id_pend = leer_id_pendiente()
+            if id_pend:
+                await ws.send_str(json.dumps({"op": "id", "id": id_pend}))
             await ws.send_str(json.dumps({
                 "op": "hello",
                 "server": nombre,
@@ -301,6 +314,9 @@ async def servidor(almacen: Almacen, master: str, acceso: str,
         await ws.prepare(request)
         print("[ws] cliente conectado", flush=True)
         sesion = Sesion(ws, almacen, master, acceso, nombre, llave)
+        id_pend = leer_id_pendiente()
+        if id_pend:
+            await ws.send_str(json.dumps({"op": "id", "id": id_pend}))
         await ws.send_str(json.dumps({
             "op": "hello",
             "server": nombre,

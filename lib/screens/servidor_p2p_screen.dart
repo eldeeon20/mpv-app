@@ -117,6 +117,13 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     if (msg is! String) return;
     try {
       final m = jsonDecode(msg) as Map<String, dynamic>;
+      if (m['op'] == 'id') {
+        final ok = IdentidadP2P.instancia.consumirId('${m['id'] ?? ''}');
+        setState(() => _aviso = ok
+            ? 'id del DM verificado: conexión acordada'
+            : 'id desconocido: se ignora');
+        return;
+      }
       if (m['ok'] == true && _esperandoAuth) {
         _p2p.autenticado = true;
         if (m['server'] != null) {
@@ -298,6 +305,13 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     }
     try {
       final pub = await _p2p.certificar(pubEsperada: guardada);
+      // Un server = un id: si el mismo server abre otra conexión, la
+      // anterior se cierra (solo la última es válida).
+      for (final c in _p2p.conexiones.values.toList()) {
+        if (c.clave != _p2p.activa?.clave && c.pub == pub) {
+          await _p2p.cerrarConexion(c.clave);
+        }
+      }
       if (guardada.isEmpty) {
         if (!mounted) return;
         final confiar = await showDialog<bool>(

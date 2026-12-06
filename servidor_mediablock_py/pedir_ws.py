@@ -17,12 +17,14 @@ import asyncio
 import json
 import time
 from datetime import timedelta
+from pathlib import Path
 
 RELAYS = ["wss://relay.damus.io", "wss://nos.lol"]
 
 
 async def pedir_ws(nsec: str, app_npub: str, mensaje: str,
-                   relays: list[str], espera: int) -> str | None:
+                   relays: list[str],
+                   espera: int) -> tuple[str, str] | None:
     try:
         from nostr_sdk import (
             Client,
@@ -72,7 +74,7 @@ async def pedir_ws(nsec: str, app_npub: str, mensaje: str,
                 continue
             ws = respuesta.get("ws")
             if isinstance(ws, str) and ws.startswith("ws"):
-                return ws
+                return ws, f"{respuesta.get('id', '')}"
         await asyncio.sleep(3)
     return None
 
@@ -95,10 +97,20 @@ def main():
         nsec = cargar_nsec()
         print(f"npub del server: {npub_de(nsec)}", flush=True)
     mensaje = json.dumps({"pass": args.master, "hash": args.hash})
-    ws = asyncio.run(pedir_ws(
+    r = asyncio.run(pedir_ws(
         nsec, args.app_npub, mensaje, args.relay or RELAYS,
         args.espera))
-    print(ws or "sin respuesta", flush=True)
+    if not r:
+        print("sin respuesta", flush=True)
+        return
+    ws, id_acuerdo = r
+    print(f"ws: {ws}", flush=True)
+    if id_acuerdo:
+        # El servidor del WS lo lee y lo presenta al conectar.
+        ruta = Path.home() / ".mediablock" / "id_pendiente"
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_text(id_acuerdo)
+        print(f"id acordado guardado en {ruta}", flush=True)
 
 
 if __name__ == "__main__":

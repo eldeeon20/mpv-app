@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:hashlib/hashlib.dart' as hashlib;
 import 'package:path_provider/path_provider.dart';
@@ -40,6 +41,25 @@ class IdentidadP2P {
 
   /// Último evento del camino Nostr (para diagnosticar en pantalla).
   String ultimoAviso = '';
+
+  /// Ids de un solo uso: se mandan por DM y el server los presenta en el
+  /// WS para probar que es el mismo que acordó la conexión.
+  final List<String> _idsValidos = [];
+
+  String nuevoId() {
+    final r = Random.secure();
+    final id = List.generate(16, (_) => r.nextInt(256))
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    _idsValidos.add(id);
+    while (_idsValidos.length > 20) {
+      _idsValidos.removeAt(0);
+    }
+    return id;
+  }
+
+  /// Consume el id: válido una sola vez.
+  bool consumirId(String id) => _idsValidos.remove(id);
 
   bool get activo => _viva != null;
 
@@ -152,9 +172,10 @@ class IdentidadP2P {
           ultimoAviso += ' | sin URL de WS';
           continue;
         }
+        final id = nuevoId();
         await viva.setPeer(npub: item.senderNpub);
-        await viva.send(content: jsonEncode({'ws': url}));
-        ultimoAviso += ' | RESPONDIDO $url';
+        await viva.send(content: jsonEncode({'ws': url, 'id': id}));
+        ultimoAviso += ' | RESPONDIDO $url id=$id';
       } catch (e) {
         ultimoAviso += ' | ERROR: $e';
       } finally {
