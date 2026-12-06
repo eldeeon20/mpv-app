@@ -363,9 +363,14 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       if (!_p2p.autenticado) {
         for (final s in _servidores) {
           if ('${s['pub'] ?? ''}' != pub) continue;
-          final master = '${s['pin'] ?? ''}';
-          final acceso = '${s['acceso'] ?? ''}';
-          if (master.isNotEmpty && acceso.isNotEmpty) {
+          final master = '${s['pin'] ?? ''}'.isNotEmpty
+              ? '${s['pin']}'
+              : _masterIdCtrl.text.trim();
+          // Sin acceso guardado, el server usa la master (su default).
+          final acceso = '${s['acceso'] ?? ''}'.isNotEmpty
+              ? '${s['acceso']}'
+              : master;
+          if (master.isNotEmpty) {
             _pinCtrl.text = master;
             _accesoCtrl.text = acceso;
             _autenticar();
