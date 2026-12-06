@@ -167,6 +167,20 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       if (mounted) setState(() => _conectado = true);
     } catch (e) {
       if (mounted) setState(() => _aviso = 'ERROR: $e');
+      // La IP pudo cambiar: en vez de insistir con la URL vieja,
+      // quedamos escuchando para que el server reconecte (Nostr le
+      // pasa la dirección nueva).
+      try {
+        final puerto = int.tryParse(_puertoCtrl.text.trim()) ?? 9999;
+        await _p2p.escuchar(puerto);
+        if (mounted) {
+          setState(() {
+            _conectado = true;
+            _aviso = 'La URL no responde: escuchando en $puerto '
+                'para que el server reconecte';
+          });
+        }
+      } catch (_) {}
     }
     if (mounted) setState(() => _ocupado = false);
   }
