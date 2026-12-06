@@ -57,7 +57,15 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _estados = _p2p.estadosActuales;
     _sub = _p2p.mensajes.listen(_alMensaje);
     _subEstados = _p2p.estados.listen((e) {
-      if (mounted) setState(() => _estados = e);
+      if (mounted) {
+        setState(() {
+          _estados = e;
+          // El nombre llega con hello/auth del server.
+          if (_p2p.nombreServidor.isNotEmpty) {
+            _serverName = _p2p.nombreServidor;
+          }
+        });
+      }
       // Al conectarse el peer, se certifica la identidad del server.
       if (e['ws'] == 'conectado' &&
           !_p2p.serverCertificado &&
@@ -192,9 +200,9 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _listar();
   }
 
-  /// Trae un archivo remoto a Documentos.
-  Future<void> _traerArchivo() async {
-    final nombre = _nombreCtrl.text.trim();
+  /// Trae un archivo remoto a Documentos ([nombreFijo] = desde la lista).
+  Future<void> _traerArchivo([String? nombreFijo]) async {
+    final nombre = (nombreFijo ?? _nombreCtrl.text).trim();
     if (nombre.isEmpty) {
       setState(() => _aviso = 'escribí el nombre remoto a traer');
       return;
@@ -277,13 +285,13 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       }
       if (mounted) setState(() => _aviso = 'servidor certificado ✓');
     } catch (e) {
-      await _p2p.cerrar();
-      if (mounted) {
-        setState(() {
-          _conectado = false;
-          _aviso = 'ERROR certificación: $e';
-        });
+      // Solo se corta si la clave cambió (posible suplantación); un
+      // timeout o error de red no debe tirar la conexión.
+      if ('$e'.contains('cambió')) {
+        await _p2p.cerrar();
+        if (mounted) setState(() => _conectado = false);
       }
+      if (mounted) setState(() => _aviso = 'ERROR certificación: $e');
     }
   }
 
@@ -535,40 +543,48 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
             ),
           ]),
           const SizedBox(height: 10),
-          Row(children: [
-            Expanded(
-              child: TextField(
-                controller: _pinCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Pass master',
-                  border: OutlineInputBorder(),
-                  isDense: true,
+          if (!_autenticado) ...[
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: _pinCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Pass master',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _accesoCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Pass de acceso',
-                  border: OutlineInputBorder(),
-                  isDense: true,
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _accesoCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Pass de acceso',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
                 ),
               ),
+            ]),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                onPressed: !_p2p.conectado ? null : _autenticar,
+                child: const Text('Entrar'),
+              ),
             ),
-          ]),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton(
-              onPressed:
-                  _autenticado || !_p2p.conectado ? null : _autenticar,
-              child: Text(_autenticado ? 'Autenticado' : 'Entrar'),
-            ),
-          ),
+          ] else
+            Row(children: [
+              const Icon(Icons.verified_user_rounded,
+                  color: Colors.green, size: 18),
+              const SizedBox(width: 6),
+              Text('Autenticado',
+                  style: TextStyle(color: Paleta.suave(context))),
+            ]),
           const SizedBox(height: 10),
           Card(
             margin: EdgeInsets.zero,
@@ -621,12 +637,19 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                 subtitle: Text(
                     '${((f['size'] as num?) ?? 0) ~/ 1024} KB',
                     style: const TextStyle(fontSize: 10)),
-                trailing: IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded,
-                      color: Colors.redAccent, size: 20),
-                  tooltip: 'Borrar del servidor',
-                  onPressed: () => _borrar('${f['name']}'),
-                ),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(
+                    icon: const Icon(Icons.download_rounded, size: 20),
+                    tooltip: 'Traer este archivo',
+                    onPressed: () => _traerArchivo('${f['name']}'),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline_rounded,
+                        color: Colors.redAccent, size: 20),
+                    tooltip: 'Borrar del servidor',
+                    onPressed: () => _borrar('${f['name']}'),
+                  ),
+                ]),
               ),
             ),
           const SizedBox(height: 10),

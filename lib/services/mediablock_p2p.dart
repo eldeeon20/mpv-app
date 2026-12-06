@@ -34,7 +34,10 @@ class MediaBlockP2P {
 
   Stream<dynamic> get mensajes => _mensajes.stream;
   Stream<Map<String, String>> get estados => _estados.stream;
-  Map<String, String> get estadosActuales => {'ws': _estado};
+  Map<String, String> get estadosActuales => {
+        'ws': _estado,
+        if (nombreServidor.isNotEmpty) 'server': nombreServidor,
+      };
   bool get conectado => _ws != null;
 
   void _emitir(String estado) {
@@ -90,6 +93,8 @@ class MediaBlockP2P {
           if (op == 'hello') {
             serverPub = '${json['pub'] ?? ''}';
             nombreServidor = '${json['server'] ?? nombreServidor}';
+            // Avisa a la UI sin cambiar el estado del socket.
+            if (!_estados.isClosed) _estados.add(estadosActuales);
           }
           if (op == 'proof') {
             final sig = '${json['sig'] ?? ''}';

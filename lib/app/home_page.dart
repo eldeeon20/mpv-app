@@ -163,6 +163,45 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
+/// Resumen del estado del servidor de bloques (nube verde del encabezado).
+void _infoServidor(BuildContext context) {
+  final p2p = MediaBlockP2P.instancia;
+  final pub = p2p.serverPub;
+  showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Servidor de bloques'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Estado: ${p2p.estadosActuales['ws'] ?? ''}'),
+          if (p2p.nombreServidor.isNotEmpty)
+            Text('Servidor: ${p2p.nombreServidor}'),
+          Text('Certificado: ${p2p.serverCertificado ? 'sí' : 'no'}'),
+          Text('PIN: ${p2p.autenticado ? 'autenticado' : 'pendiente'}'),
+          if (pub.isNotEmpty)
+            Text('Clave: ${pub.length > 16 ? pub.substring(0, 16) : pub}…',
+                style: const TextStyle(fontSize: 11)),
+        ],
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cerrar')),
+        FilledButton(
+          onPressed: () {
+            Navigator.pop(ctx);
+            Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => const ServidorP2PScreen()));
+          },
+          child: const Text('Abrir servidor'),
+        ),
+      ],
+    ),
+  );
+}
+
 class _DriveHeader extends StatelessWidget {
   final VoidCallback onCrear;
   const _DriveHeader({required this.onCrear});
@@ -222,9 +261,11 @@ class _DriveHeader extends StatelessWidget {
               if (!activo) return const SizedBox.shrink();
               return Tooltip(
                 message: 'Servidor de bloques: $estado',
-                child: const Padding(
-                  padding: EdgeInsets.only(right: 4),
-                  child: Icon(Icons.cloud_queue_rounded,
+                child: IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Estado del servidor de bloques',
+                  onPressed: () => _infoServidor(context),
+                  icon: const Icon(Icons.cloud_queue_rounded,
                       size: 18, color: Colors.green),
                 ),
               );

@@ -1013,8 +1013,10 @@ extension HfFlujosExt on _MediaBlockScreenState {
   Future<void> _subirMoldeP2PDesdeNube(String nombre) async {
     final p2p = MediaBlockP2P.instancia;
     if (!p2p.autenticado) {
-      _add('✗ servidor no conectado: entrá a Mi servidor de bloques '
-          'y autenticá');
+      _add(p2p.conectado
+          ? '✗ servidor conectado pero sin PIN: entrá a Mi servidor de '
+              'bloques y tocá Entrar'
+          : '✗ servidor no conectado: entrá a Mi servidor de bloques');
       return;
     }
     try {
