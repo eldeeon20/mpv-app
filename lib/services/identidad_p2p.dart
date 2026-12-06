@@ -46,6 +46,9 @@ class IdentidadP2P {
   /// WS para probar que es el mismo que acordó la conexión.
   final List<String> _idsValidos = [];
 
+  /// DMs ya procesados (el relay puede repetir el mismo evento).
+  final Set<String> _procesados = {};
+
   String nuevoId() {
     final r = Random.secure();
     final id = List.generate(16, (_) => r.nextInt(256))
@@ -146,6 +149,12 @@ class IdentidadP2P {
         if ('${s['pub'] ?? ''}'.isNotEmpty) '${s['pub']}',
     ];
     for (final item in items) {
+      final clave =
+          '${item.senderNpub}|${item.timestampMs}|${item.content}';
+      if (!_procesados.add(clave)) continue;
+      while (_procesados.length > 200) {
+        _procesados.remove(_procesados.first);
+      }
       try {
         ultimoAviso = 'DM de ${item.senderNpub}: ${item.content}';
         final j = jsonDecode(item.content) as Map<String, dynamic>;

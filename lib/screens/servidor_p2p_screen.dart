@@ -81,7 +81,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _subEstados = _p2p.estados.listen((e) {
       if (mounted) {
         setState(() {
-          _estados = e;
+          // Merge: no perder lan/wan (la conexión solo manda ws/server).
+          _estados = {..._estados, ...e};
           // El nombre llega con hello/auth del server.
           if (_p2p.nombreServidor.isNotEmpty) {
             _serverName = _p2p.nombreServidor;
