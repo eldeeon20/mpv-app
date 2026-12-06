@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:hashlib/hashlib.dart' as hashlib;
 import 'package:path_provider/path_provider.dart';
 
 import '../src/rust/api/nostrn_gestion.dart' as nostr;
 import '../src/rust/api/pkarr.dart' as pkarr;
+import 'settings.dart';
 
 /// Identidad del servidor P2P: claves Pkarr y Nostr, anuncio de la IP del
 /// WebSocket en Pkarr y respuesta a DMs que traigan la pass master.
@@ -117,10 +119,24 @@ class IdentidadP2P {
     final viva = _viva;
     if (viva == null) return;
     final items = await viva.pollBandeja();
+    // Claves WS fijadas: el hash ata npub del que pregunta + pub del WS
+    // + pass master, así no alcanza con conocer la master.
+    final pubs = [
+      for (final s in Settings.instance.p2pServers)
+        if ('${s['pub'] ?? ''}'.isNotEmpty) '${s['pub']}',
+    ];
     for (final item in items) {
       try {
         final j = jsonDecode(item.content) as Map<String, dynamic>;
         if ('${j['pass'] ?? ''}' != master) continue;
+        final hash = '${j['hash'] ?? ''}';
+        if (hash.isNotEmpty) {
+          final esperado = pubs.map((pub) => hashlib.sha256
+              .convert(utf8.encode(
+                  '${item.senderNpub}|$pub|$master'))
+              .hex());
+          if (!esperado.contains(hash)) continue;
+        }
         final url = urlActual();
         if (url.isEmpty) continue;
         await viva.setPeer(npub: item.senderNpub);

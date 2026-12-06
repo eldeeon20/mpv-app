@@ -24,6 +24,7 @@ activa):
 
 import argparse
 import asyncio
+import hashlib
 import hmac
 import json
 import re
@@ -69,6 +70,13 @@ def cargar_llave_servidor(carpeta: Path,
         serialization.NoEncryption(),
     ).hex())
     return llave
+
+
+def hash_servidor(npub: str, pub_ws: str, master: str) -> str:
+    """Ata la identidad Nostr (npub) a la del WebSocket (ed25519) y a la
+    master: la app solo responde si coincide con un server que ya conoce."""
+    return hashlib.sha256(
+        f"{npub}|{pub_ws}|{master}".encode()).hexdigest()
 
 
 def publica_hex(llave: Ed25519PrivateKey) -> str:
@@ -324,6 +332,9 @@ def main():
     ap.add_argument("--key-file", default=None,
                     help="dónde guardar la clave privada del server "
                          "(default: ~/.mediablock/server_key.hex)")
+    ap.add_argument("--npub", default=None,
+                    help="npub del server en Nostr (para el hash de "
+                         "identidad que pide la app)")
     ap.add_argument("--conectar", default=None,
                     help="ws://ip-de-la-app:puerto/ws (modo inverso: "
                          "la VM se conecta a la app; no escucha)")
@@ -335,6 +346,10 @@ def main():
         Path(args.key_file) if args.key_file else None,
     )
     print(f"server pub (certificado): {publica_hex(llave)}", flush=True)
+    if args.npub:
+        print("hash server: "
+              f"{hash_servidor(args.npub, publica_hex(llave), args.pin)}",
+              flush=True)
     try:
         if args.conectar:
             asyncio.run(conectar(args.conectar, almacen, args.pin, acceso,
