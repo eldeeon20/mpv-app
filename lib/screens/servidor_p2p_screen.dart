@@ -197,10 +197,11 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           setState(() => _aviso =
               'UPnP no disponible: usá la IP local o abrí el puerto $puerto a mano');
         } else {
-          setState(() => _estados = {
-                ..._estados,
-                'wan': 'ws://${ext.ip}:${ext.puerto}/ws',
-              });
+          final wan = 'ws://${ext.ip}:${ext.puerto}/ws';
+          setState(() => _estados = {..._estados, 'wan': wan});
+          // Queda guardada para que la identidad pueda responderla.
+          Settings.instance.p2pUltimaWan = wan;
+          await Settings.instance.save();
         }
       } catch (e) {
         if (mounted) {

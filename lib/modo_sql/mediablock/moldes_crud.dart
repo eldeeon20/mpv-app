@@ -192,8 +192,25 @@ extension MoldesCrudExt on _MediaBlockScreenState {
     if (!mounted) return;
     if (ok == true && ctrl.text.isNotEmpty) {
       setState(() => _indiceCtrl.text = ctrl.text);
+      await _identidadDesdeIndice();
     }
     await _refrescarMoldes(auto: true);
+  }
+
+  /// Con el índice desbloqueado, arranca la identidad Pkarr/Nostr con la
+  /// master guardada: el server puede reconectar sin configurar nada.
+  Future<void> _identidadDesdeIndice() async {
+    try {
+      final filas = await Indice.servidoresP2P(_indiceCtrl.text);
+      if (filas.isEmpty) return;
+      final master = '${filas.first['master'] ?? ''}';
+      if (master.isEmpty || IdentidadP2P.instancia.activo) return;
+      await IdentidadP2P.instancia.iniciar(
+          master, () => Settings.instance.p2pUltimaWan);
+      _add('· identidad P2P activa (Nostr escuchando)');
+    } catch (e) {
+      _add('✗ identidad P2P: $e');
+    }
   }
 
   /// Carpetas desde el ÍNDICE cifrado (sin abrir las SQL de moldes).
@@ -210,6 +227,10 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         return;
       }
       await Indice.asegurar(p);
+      // Índice desbloqueado: si hay servers guardados, Nostr arranca solo.
+      if (!IdentidadP2P.instancia.activo) {
+        unawaited(_identidadDesdeIndice());
+      }
       await _telegramActualizarEstadoIndice();
       final telegram = await Indice.credencialesTelegram(p);
       if (_telegramApiIdCtrl.text.isEmpty) {

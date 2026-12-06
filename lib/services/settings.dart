@@ -32,6 +32,9 @@ class Settings {
   /// Servidores del enchufe P2P: [{url, pin}].
   List<Map<String, dynamic>> p2pServers = [];
 
+  /// Última URL WAN alcanzable del WS (para responder por Nostr).
+  String p2pUltimaWan = '';
+
   /// Clave del archivo `app.db`. Ya no cifra valores nuevos de Settings;
   /// solo sirve para migrar blobs viejos.
   String get masterKey => AppDb.claveDb;
@@ -124,6 +127,7 @@ class Settings {
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
       }
+      p2pUltimaWan = '${map['p2pUltimaWan'] ?? ''}';
       if (needsMigration) save();
       return true;
     } catch (_) {
@@ -140,6 +144,7 @@ class Settings {
         'pkarrKeys': pkarrKeys,
         'nostrKeys': nostrKeys,
         'p2pServers': p2pServers,
+        'p2pUltimaWan': p2pUltimaWan,
       };
       final plain = utf8.encode(jsonEncode(map));
       await AppDb.guardar('ajustes', Uint8List.fromList(plain));
