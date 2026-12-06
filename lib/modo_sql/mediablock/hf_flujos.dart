@@ -72,6 +72,22 @@ extension HfFlujosExt on _MediaBlockScreenState {
                       '${chatId.isEmpty ? '' : ' · chat $chatId'}\n'
                       'Archivos: ${hashMld.isEmpty ? '(hash no disponible)' : '$hashMld.mld (partes), $hashMld.hash.db, $hashMld.sql.db'}',
                     ),
+                  const SizedBox(height: 14),
+                  const Text('Servidor de bloques',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  if (destinos.every((d) => '${d['provider']}' != 'p2p_server'))
+                    const Text('Sin copia en servidor.')
+                  else
+                    for (final d in destinos)
+                      if ('${d['provider']}' == 'p2p_server')
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            '${d['repo'] ?? 'server'} · '
+                            '${((d['mld_size'] as num?) ?? 0) ~/ 1024} KB mld'
+                            '${((d['sql_size'] as num?) ?? 0) > 0 ? ' + sql' : ''}',
+                          ),
+                        ),
                   const SizedBox(height: 16),
                   Wrap(
                     spacing: 8,
@@ -91,6 +107,11 @@ extension HfFlujosExt on _MediaBlockScreenState {
                         onPressed: () => Navigator.pop(ctx, 'telegram'),
                         icon: const Icon(Icons.send_outlined),
                         label: const Text('Subir a Telegram'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () => Navigator.pop(ctx, 'p2p'),
+                        icon: const Icon(Icons.dns_outlined),
+                        label: const Text('Enviar a servidor'),
                       ),
                     ],
                   ),
@@ -117,6 +138,9 @@ extension HfFlujosExt on _MediaBlockScreenState {
           break;
         case 'telegram':
           await _subirMoldeTelegramDesdeNube(nombre);
+          break;
+        case 'p2p':
+          await _subirMoldeP2PDesdeNube(nombre);
           break;
       }
     } catch (e) {
@@ -952,6 +976,58 @@ extension HfFlujosExt on _MediaBlockScreenState {
       mldRuta: mld.path,
     );
     _add('✓ "$nombre" descargado a local (.mld + SQL cifrada)');
+  }
+
+  /// Sube el .mld y la SQL del molde al servidor P2P por hash, y lo
+  /// registra como destino `p2p_server` en el índice.
+  Future<void> _subirMoldeP2PDesdeNube(String nombre) async {
+    final p2p = MediaBlockP2P.instancia;
+    if (!p2p.autenticado) {
+      _add('✗ servidor no conectado: entrá a Mi servidor de bloques '
+          'y autenticá');
+      return;
+    }
+    try {
+      final pass = await _passIndice();
+      final ent = await Indice.entrada(pass: pass, nombre: nombre);
+      final mld = await MediaBase.archivoMolde(nombre);
+      if (!await mld.exists()) {
+        throw StateError('no hay .mld local de "$nombre"');
+      }
+      var hashMld = '${ent?['hash_mld'] ?? ''}';
+      if (hashMld.isEmpty) {
+        hashMld = await ShakeXorMolde.hashManifiestoArchivo(mld.path);
+      }
+      if (hashMld.isEmpty) {
+        throw StateError('no se pudo calcular el hash del .mld');
+      }
+      final hashSql = '${ent?['hash_sql'] ?? ''}';
+      _add('· servidor: subiendo $hashMld.mld '
+          '(${(await mld.length()) ~/ 1024} KB)…');
+      await p2p.subirArchivo('$hashMld.mld', mld);
+      var sqlSize = 0;
+      if (hashSql.isNotEmpty) {
+        final dir = await CreateMoldeSql.dirSql() ?? '';
+        final sqlNombre =
+            'm_${nombre.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}.db';
+        final sql = File('$dir/$sqlNombre');
+        if (await sql.exists()) {
+          sqlSize = await sql.length();
+          await p2p.subirArchivo('$hashSql.db', sql);
+        }
+      }
+      await Indice.guardarDestino(
+        pass: pass,
+        nombre: nombre,
+        provider: 'p2p_server',
+        repo: p2p.nombreServidor.isEmpty ? 'server' : p2p.nombreServidor,
+        mldSize: await mld.length(),
+        sqlSize: sqlSize,
+      );
+      _add('✓ "$nombre" subido al servidor');
+    } catch (e) {
+      _add('✗ subir a servidor: $e');
+    }
   }
 
   /// Sube el `.mld` de un molde a Kaggle como dataset privado.

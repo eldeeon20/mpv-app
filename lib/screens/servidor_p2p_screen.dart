@@ -32,6 +32,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   bool _anunciando = false;
   String _pkarrPub = '';
   String _npub = '';
+  String _serverName = '';
   StreamSubscription<dynamic>? _sub;
   StreamSubscription<Map<String, String>>? _subEstados;
   Map<String, String> _estados = {'ws': 'desconectado'};
@@ -47,6 +48,11 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   void initState() {
     super.initState();
     _servidores = [...Settings.instance.p2pServers];
+    // La conexión vive en el singleton del proceso: al volver a esta
+    // pantalla se restaura, no se muestra "desconectado" ni se cierra.
+    _conectado = _p2p.conectado;
+    _autenticado = _p2p.autenticado;
+    _estados = _p2p.estadosActuales;
     _sub = _p2p.mensajes.listen(_alMensaje);
     _subEstados = _p2p.estados.listen((e) {
       if (mounted) setState(() => _estados = e);
@@ -70,6 +76,11 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     try {
       final m = jsonDecode(msg) as Map<String, dynamic>;
       if (m['ok'] == true && _esperandoAuth) {
+        _p2p.autenticado = true;
+        if (m['server'] != null) {
+          _serverName = '${m['server']}';
+          _p2p.nombreServidor = _serverName;
+        }
         setState(() {
           _esperandoAuth = false;
           _autenticado = true;
@@ -77,6 +88,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         });
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('PIN correcto: autenticado')));
+        // Pkarr/Nostr arrancan solos: no hay que prenderlos a mano.
+        if (!_anunciando) unawaited(_toggleAnuncio(true));
       }
       if (m['files'] is List) {
         setState(() => _archivos = [
@@ -287,7 +300,16 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Mi servidor de bloques')),
+      appBar: AppBar(
+        title: Row(children: [
+          const Expanded(child: Text('Mi servidor de bloques')),
+          Text(
+              '${_estados['ws'] ?? ''}'
+              '${_serverName.isEmpty ? '' : ' · $_serverName'}',
+              style: TextStyle(
+                  fontSize: 11, color: Paleta.suave(context))),
+        ]),
+      ),
       body: ListView(padding: const EdgeInsets.all(14), children: [
         Text(
           'Servidor ciego propio por WebSocket (TCP). No tiene llave: solo '

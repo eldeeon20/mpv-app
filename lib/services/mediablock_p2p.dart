@@ -17,6 +17,8 @@ class MediaBlockP2P {
   final _mensajes = StreamController<dynamic>.broadcast();
   final _estados = StreamController<Map<String, String>>.broadcast();
   String _estado = 'desconectado';
+  bool autenticado = false;
+  String nombreServidor = '';
 
   // Respuestas del protocolo que esperan un Future (put/get).
   final _pendientes = <String, Completer<void>>{};
@@ -90,6 +92,7 @@ class MediaBlockP2P {
       },
       onDone: () {
         _ws = null;
+        autenticado = false;
         if (_bajadaFin != null && !_bajadaFin!.isCompleted) {
           _bajadaFin!.completeError(StateError('conexión cerrada'));
         }
@@ -175,6 +178,7 @@ class MediaBlockP2P {
     final http = _http;
     _ws = null;
     _http = null;
+    autenticado = false;
     try {
       await ws?.close();
     } catch (_) {}

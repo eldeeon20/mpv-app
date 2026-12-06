@@ -111,9 +111,11 @@ class Escritor:
 class Sesion:
     """Una conexión WebSocket autenticada con su estado de operación."""
 
-    def __init__(self, ws, almacen: Almacen, master: str, acceso: str):
+    def __init__(self, ws, almacen: Almacen, master: str, acceso: str,
+                 nombre: str = "server"):
         self.ws = ws
         self.almacen = almacen
+        self.nombre = nombre
         # master: autoriza la conexión. acceso: autoriza los datos
         # (se elige por sesión y el cliente la manda en el auth).
         self.master = master
@@ -172,7 +174,7 @@ class Sesion:
                 await self._fallo("pass de acceso incorrecta")
                 return
             self.autenticado = True
-            await self.enviar_json({"ok": True})
+            await self.enviar_json({"ok": True, "server": self.nombre})
             return
         if not self.autenticado:
             await self.enviar_json({"ok": False, "error": "no autenticado"})
@@ -204,7 +206,7 @@ class Sesion:
 
 
 async def conectar(url: str, almacen: Almacen, master: str,
-                   acceso: str):
+                   acceso: str, nombre: str = "server"):
     """Modo inverso: la VM sale y se conecta al WebSocket de la app.
 
     Útil cuando el servidor no tiene puerto entrante (solo salida TCP).
@@ -213,7 +215,7 @@ async def conectar(url: str, almacen: Almacen, master: str,
     async with aiohttp.ClientSession() as sesion_http:
         async with sesion_http.ws_connect(url) as ws:
             print(f"[ws] conectado a {url}", flush=True)
-            sesion = Sesion(ws, almacen, master, acceso)
+            sesion = Sesion(ws, almacen, master, acceso, nombre)
             async for msg in ws:
                 await sesion.al_mensaje(msg)
             if sesion.escritor is not None:
@@ -222,12 +224,12 @@ async def conectar(url: str, almacen: Almacen, master: str,
 
 
 async def servidor(almacen: Almacen, master: str, acceso: str,
-                   puerto: int):
+                   puerto: int, nombre: str = "server"):
     async def ws_handler(request):
         ws = web.WebSocketResponse(max_msg_size=0)
         await ws.prepare(request)
         print("[ws] cliente conectado", flush=True)
-        sesion = Sesion(ws, almacen, master, acceso)
+        sesion = Sesion(ws, almacen, master, acceso, nombre)
         async for msg in ws:
             await sesion.al_mensaje(msg)
         if sesion.escritor is not None:
@@ -255,6 +257,8 @@ def main():
     ap.add_argument("--carpeta", default="./datos",
                     help="carpeta donde guarda los blobs")
     ap.add_argument("--puerto", type=int, default=8765)
+    ap.add_argument("--server-name", default="server",
+                    help="nombre visible del servidor (lo muestra la app)")
     ap.add_argument("--conectar", default=None,
                     help="ws://ip-de-la-app:puerto/ws (modo inverso: "
                          "la VM se conecta a la app; no escucha)")
@@ -263,10 +267,11 @@ def main():
     almacen = Almacen(Path(args.carpeta))
     try:
         if args.conectar:
-            asyncio.run(
-                conectar(args.conectar, almacen, args.pin, acceso))
+            asyncio.run(conectar(args.conectar, almacen, args.pin, acceso,
+                                 args.server_name))
         else:
-            asyncio.run(servidor(almacen, args.pin, acceso, args.puerto))
+            asyncio.run(servidor(almacen, args.pin, acceso, args.puerto,
+                                 args.server_name))
     except KeyboardInterrupt:
         pass
 
