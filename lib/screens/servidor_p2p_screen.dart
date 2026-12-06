@@ -696,6 +696,31 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                   else ...[
                     _publica('Pkarr', _pkarrPub),
                     _publica('Nostr', _npub),
+                    if (_anunciando)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () async {
+                            final url =
+                                _estados['wan'] ?? _estados['lan'] ?? '';
+                            try {
+                              await IdentidadP2P.instancia.publicarIp(
+                                  _pinCtrl.text.trim(), url);
+                              if (mounted) {
+                                setState(() => _aviso =
+                                    'IP publicada en Pkarr: $url');
+                              }
+                            } catch (e) {
+                              if (mounted) {
+                                setState(() =>
+                                    _aviso = 'ERROR Pkarr: $e');
+                              }
+                            }
+                          },
+                          icon: const Icon(Icons.public_rounded, size: 16),
+                          label: const Text('Publicar IP en Pkarr'),
+                        ),
+                      ),
                   ],
                 ],
               ),

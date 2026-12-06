@@ -34,7 +34,6 @@ class IdentidadP2P {
   String get npub => _nostrPublica;
 
   nostr.GestionViva? _viva;
-  Timer? _timerIp;
   Timer? _timerDm;
   String _ultimaIp = '';
 
@@ -99,8 +98,7 @@ class IdentidadP2P {
   /// WS vigente. Si un DM trae `{"pass": master}`, responde `{"ws": url}`.
   Future<void> iniciar(String master, String Function() urlActual) async {
     await asegurar(master);
-    await publicarIp(master, urlActual());
-
+    // La IP NO se publica sola: se publica a mano desde la pantalla.
     final cuenta =
         await nostr.gestionCargarCuenta(pin: master, dir: (await _dirNostr()).path);
     final viva = await nostr.gestionNew(nsec: cuenta.nsec);
@@ -110,8 +108,6 @@ class IdentidadP2P {
 
     _timerDm = Timer.periodic(const Duration(seconds: 15),
         (_) => _procesarDms(master, urlActual));
-    _timerIp = Timer.periodic(const Duration(minutes: 30),
-        (_) => publicarIp(master, urlActual()));
   }
 
   Future<void> _procesarDms(
@@ -146,9 +142,7 @@ class IdentidadP2P {
   }
 
   Future<void> detener() async {
-    _timerIp?.cancel();
     _timerDm?.cancel();
-    _timerIp = null;
     _timerDm = null;
     final viva = _viva;
     _viva = null;
