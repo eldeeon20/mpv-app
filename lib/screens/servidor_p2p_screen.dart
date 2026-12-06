@@ -131,6 +131,25 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           _serverName = '${m['server']}';
           _p2p.nombreServidor = _serverName;
         }
+        // Recordar master/acceso de esta conexión: la próxima reconecta
+        // sola, sin volver a pedirlas.
+        final pub = _p2p.serverPub;
+        if (pub.isNotEmpty) {
+          final servidores = <Map<String, dynamic>>[
+            for (final s in Settings.instance.p2pServers)
+              if ('${s['pub'] ?? ''}' == pub)
+                {
+                  ...s,
+                  'pin': _pinCtrl.text.trim(),
+                  'acceso': _accesoCtrl.text.trim(),
+                }
+              else
+                s,
+          ];
+          Settings.instance.p2pServers = servidores;
+          unawaited(Settings.instance.save());
+          _servidores = servidores;
+        }
         setState(() {
           _esperandoAuth = false;
           _autenticado = true;
