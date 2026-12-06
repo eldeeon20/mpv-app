@@ -67,6 +67,13 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         _urlCtrl.text = '${s['url'] ?? ''}';
         _pinCtrl.text = '${s['pin'] ?? ''}';
         _accesoCtrl.text = '${s['acceso'] ?? ''}';
+        // La identidad Nostr arranca sola con la master guardada:
+        // no hay que prenderla ni reescribir la pass.
+        final master = '${s['pin'] ?? ''}';
+        if (master.isNotEmpty && !_anunciando) {
+          _masterIdCtrl.text = master;
+          unawaited(_toggleAnuncio(true));
+        }
         unawaited(_conectar());
       });
     }
@@ -123,8 +130,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         });
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('PIN correcto: autenticado')));
-        // Pkarr/Nostr arrancan solos: no hay que prenderlos a mano.
-        if (!_anunciando) unawaited(_toggleAnuncio(true));
       }
       if (m['files'] is List) {
         setState(() => _archivos = [
@@ -428,7 +433,9 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         _anunciando = on;
         _pkarrPub = IdentidadP2P.instancia.pkarrPub;
         _npub = IdentidadP2P.instancia.npub;
-        _aviso = on ? 'anunciando IP en Pkarr y escuchando DMs' : null;
+        _aviso = on
+            ? 'identidad activa: escuchando DMs (la IP se publica a mano)'
+            : null;
       });
       _p2p.registrar('identidad: ${on ? 'OK' : 'detenida'}');
     } catch (e) {
