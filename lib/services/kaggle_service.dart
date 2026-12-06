@@ -28,8 +28,10 @@ class KaggleService {
   // Subidas: largo pero acotado (un .mld grande tarda).
   static const _timeoutSubida = Duration(minutes: 30);
 
-  static String _basic(String user, String key) =>
-      'Basic ${base64Encode(utf8.encode('$user:$key'))}';
+  static String _basic(String user, String key) => key.startsWith('KGAT')
+      // Token nuevo: la API lo acepta como Bearer.
+      ? 'Bearer $key'
+      : 'Basic ${base64Encode(utf8.encode('$user:$key'))}';
 
   /// Reintenta solo lo idempotente (GET / PUT del blob): ante timeout o
   /// corte de conexión. Los POST que crean datasets/versiones NO se
