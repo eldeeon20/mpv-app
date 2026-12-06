@@ -40,8 +40,11 @@ async def pedir_ws(nsec: str, app_npub: str, mensaje: str,
         raise SystemExit("falta nostr-sdk: pip install nostr-sdk") from e
 
     keys = Keys.parse(nsec)
-    signer = NostrSigner.keys(keys)
-    client = Client(signer)
+    try:
+        client = Client(NostrSigner.keys(keys))
+    except AttributeError:
+        # nostr-sdk >= 0.45: Keys es el signer directo.
+        client = Client(keys)
     for relay in relays:
         await client.add_relay(RelayUrl.parse(relay))
     await client.connect()
