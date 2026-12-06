@@ -539,11 +539,34 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                 visualDensity: VisualDensity.compact,
               ),
         ]),
-        if (_p2p.conexiones.isNotEmpty) ...[
+        if (_p2p.conexiones.isNotEmpty || _servidores.isNotEmpty) ...[
           const SizedBox(height: 10),
           const Text('Conexiones',
               style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
+          // Guardados pero sin conexión: se listan igual.
+          for (final s in _servidores.where((s) =>
+              !_p2p.conexiones.containsKey('${s['url']}')))
+            Card(
+              margin: const EdgeInsets.symmetric(vertical: 3),
+              child: ListTile(
+                dense: true,
+                leading:
+                    const Icon(Icons.cloud_off_rounded, color: Colors.grey),
+                title: Text('${s['nombre'] ?? s['url']}',
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: const Text('guardado · desconectado',
+                    style: TextStyle(fontSize: 11)),
+                trailing: IconButton(
+                  tooltip: 'Conectar',
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  onPressed: () {
+                    _urlCtrl.text = '${s['url'] ?? ''}';
+                    _conectar();
+                  },
+                ),
+              ),
+            ),
           for (final c in _p2p.conexiones.values)
             Card(
               margin: const EdgeInsets.symmetric(vertical: 3),
