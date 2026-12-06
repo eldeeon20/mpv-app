@@ -109,6 +109,12 @@ class ConexionP2P {
             _bajadaFalta = (json['length'] as num?)?.toInt() ?? 0;
             if (_bajadaFalta == 0) _terminarBajada();
           }
+          if (op == 'put_error') {
+            // Sin esto la subida quedaba colgada esperando put_ok.
+            _pendientes
+                .remove('put_ok')
+                ?.completeError(StateError('el server rechazó la subida'));
+          }
           _pendientes.remove(op)?.complete();
         } catch (_) {}
         _mensajes.add(texto);
