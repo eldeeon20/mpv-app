@@ -346,9 +346,18 @@ def main():
         Path(args.key_file) if args.key_file else None,
     )
     print(f"server pub (certificado): {publica_hex(llave)}", flush=True)
-    if args.npub:
+    # Identidad Nostr PERSISTENTE: se genera una vez y se reusa en cada
+    # reinicio (si falta, el WS sigue funcionando igual).
+    npub = args.npub
+    try:
+        from nostr_identidad import cargar_nsec, npub_de
+        npub = npub_de(cargar_nsec())
+        print(f"nostr npub: {npub}", flush=True)
+    except RuntimeError:
+        pass
+    if npub:
         print("hash server: "
-              f"{hash_servidor(args.npub, publica_hex(llave), args.pin)}",
+              f"{hash_servidor(npub, publica_hex(llave), args.pin)}",
               flush=True)
     try:
         if args.conectar:
