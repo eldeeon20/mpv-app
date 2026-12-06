@@ -51,12 +51,12 @@ class KaggleService {
 
   Future<void> validar(String user, String key) async {
     final r = await _reintentar(() => _client.get(
-          Uri.parse('$_base/users/$user'),
+          Uri.parse('$_base/datasets/list?group=my&page=1'),
           headers: {'Authorization': _basic(user, key)},
         ).timeout(_timeout));
     if (r.statusCode != 200) {
       throw KaggleHttpError(
-          r.statusCode, 'Kaggle auth falló (${r.statusCode}): ${r.body}');
+          r.statusCode, 'Kaggle auth falló (${r.statusCode})');
     }
   }
 

@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../src/rust/api/nostrn_gestion.dart' as nostr;
 import '../src/rust/api/pkarr.dart' as pkarr;
+import 'mediablock_p2p.dart';
 import 'settings.dart';
 
 /// Identidad del servidor P2P: claves Pkarr y Nostr, anuncio de la IP del
@@ -156,6 +157,9 @@ class IdentidadP2P {
         ultimoAviso += ' | RESPONDIDO $url';
       } catch (e) {
         ultimoAviso += ' | ERROR: $e';
+      } finally {
+        // Todo el camino Nostr queda en el log copiable de la pantalla.
+        MediaBlockP2P.instancia.registrar('nostr: $ultimoAviso');
       }
     }
   }

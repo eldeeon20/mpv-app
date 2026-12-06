@@ -329,6 +329,20 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         if (mounted) setState(() => _servidores = servidores);
       }
       if (mounted) setState(() => _aviso = 'servidor certificado ✓');
+      // Ya conocido: entra solo con la master y el acceso guardados.
+      if (!_p2p.autenticado) {
+        for (final s in _servidores) {
+          if ('${s['pub'] ?? ''}' != pub) continue;
+          final master = '${s['pin'] ?? ''}';
+          final acceso = '${s['acceso'] ?? ''}';
+          if (master.isNotEmpty && acceso.isNotEmpty) {
+            _pinCtrl.text = master;
+            _accesoCtrl.text = acceso;
+            _autenticar();
+          }
+          break;
+        }
+      }
     } catch (e) {
       // Solo se corta si la clave cambió (posible suplantación); un
       // timeout o error de red no debe tirar la conexión.

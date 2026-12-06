@@ -89,35 +89,6 @@ extension HfFlujosExt on _MediaBlockScreenState {
                             '${((d['sql_size'] as num?) ?? 0) > 0 ? ' + sql' : ''}',
                           ),
                         ),
-                  const SizedBox(height: 14),
-                  const Text('Kaggle',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  if (kaggleCred.username.isEmpty || kaggleCred.key.isEmpty)
-                    const Text('Sin credenciales de Kaggle (agregá una cuenta).')
-                  else
-                    FutureBuilder<({int datasets, int modelos})>(
-                      future: _kaggle.espacioUsado(
-                          token: kaggleCred.key, owner: kaggleCred.username),
-                      builder: (context, snap) {
-                        if (snap.connectionState != ConnectionState.done) {
-                          return const Text('Consultando espacio…');
-                        }
-                        if (snap.hasError) {
-                          return Text('Espacio no disponible: ${snap.error}',
-                              style: const TextStyle(fontSize: 12));
-                        }
-                        final e = snap.data!;
-                        String txt(int usado) {
-                          final libre =
-                              KaggleService.cuotaPorEspacio - usado;
-                          return 'usado ${(usado / 1e9).toStringAsFixed(2)} GB'
-                              ' · libre ${(libre / 1e9).toStringAsFixed(2)} GB';
-                        }
-
-                        return Text('Dataset: ${txt(e.datasets)}\n'
-                            'Modelo: ${txt(e.modelos)}');
-                      },
-                    ),
                   const SizedBox(height: 16),
                   Wrap(
                     spacing: 8,
@@ -142,6 +113,11 @@ extension HfFlujosExt on _MediaBlockScreenState {
                         onPressed: () => Navigator.pop(ctx, 'p2p'),
                         icon: const Icon(Icons.dns_outlined),
                         label: const Text('Enviar a servidor'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () => Navigator.pop(ctx, 'kaggle'),
+                        icon: const Icon(Icons.cloud_upload_outlined),
+                        label: const Text('Subir a Kaggle'),
                       ),
                     ],
                   ),
@@ -171,6 +147,9 @@ extension HfFlujosExt on _MediaBlockScreenState {
           break;
         case 'p2p':
           await _subirMoldeP2PDesdeNube(nombre);
+          break;
+        case 'kaggle':
+          await _kaggleSubirMolde(soloNombre: nombre);
           break;
       }
     } catch (e) {
@@ -1099,10 +1078,12 @@ extension HfFlujosExt on _MediaBlockScreenState {
   /// Sube el `.mld` de un molde a Kaggle como dataset privado.
   /// El nombre remoto se deriva del molde; si el dataset ya existe
   /// se crea una versión nueva, si no se crea el dataset.
-  Future<void> _kaggleSubirMolde() async {
-    final nombres = _selSubir.isNotEmpty
-        ? (_selSubir.toList()..sort())
-        : (_infoAbierta == null ? <String>[] : [_infoAbierta!.nombre]);
+  Future<void> _kaggleSubirMolde({String? soloNombre}) async {
+    final nombres = soloNombre != null
+        ? [soloNombre]
+        : (_selSubir.isNotEmpty
+            ? (_selSubir.toList()..sort())
+            : (_infoAbierta == null ? <String>[] : [_infoAbierta!.nombre]));
     if (nombres.isEmpty) {
       _add('· abrí un molde o seleccioná varios para subir a Kaggle');
       return;
