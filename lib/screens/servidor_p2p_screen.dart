@@ -243,9 +243,13 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
 
   /// Verifica la firma del server y fija su clave (primera vez pregunta).
   Future<void> _certificar(String clave) async {
-    String guardada = '';
+    // La identidad manda, no la URL: la IP cambia.
+    final pubHello = _p2p.serverPub;
+    var guardada = '';
     for (final s in _servidores) {
-      if ('${s['url']}' == clave) guardada = '${s['pub'] ?? ''}';
+      if (pubHello.isNotEmpty && '${s['pub'] ?? ''}' == pubHello) {
+        guardada = pubHello;
+      }
     }
     try {
       final pub = await _p2p.certificar(pubEsperada: guardada);
@@ -278,9 +282,16 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           }
           return;
         }
-        final servidores = [
-          ...Settings.instance.p2pServers.where((s) => s['url'] != clave),
-          {'url': clave, 'pin': _pinCtrl.text.trim(), 'pub': pub},
+        // Misma identidad: actualiza su URL actual (o la agrega).
+        final servidores = <Map<String, dynamic>>[
+          for (final s in Settings.instance.p2pServers)
+            if ('${s['pub'] ?? ''}' == pub)
+              {...s, 'url': clave, 'pin': _pinCtrl.text.trim()}
+            else
+              s,
+          if (!Settings.instance.p2pServers
+              .any((s) => '${s['pub'] ?? ''}' == pub))
+            {'url': clave, 'pin': _pinCtrl.text.trim(), 'pub': pub},
         ];
         Settings.instance.p2pServers = servidores;
         await Settings.instance.save();
