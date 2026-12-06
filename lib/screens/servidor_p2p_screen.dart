@@ -25,6 +25,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _urlCtrl = TextEditingController();
   final _puertoCtrl = TextEditingController(text: '9999');
   final _pinCtrl = TextEditingController();
+  final _accesoCtrl = TextEditingController();
   final _nombreCtrl = TextEditingController();
   List<Map<String, dynamic>> _servidores = [];
   StreamSubscription<dynamic>? _sub;
@@ -55,6 +56,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _urlCtrl.dispose();
     _puertoCtrl.dispose();
     _pinCtrl.dispose();
+    _accesoCtrl.dispose();
     _nombreCtrl.dispose();
     super.dispose();
   }
@@ -213,7 +215,11 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
 
   void _autenticar() {
     setState(() => _esperandoAuth = true);
-    _p2p.enviar({'op': 'auth', 'pin': _pinCtrl.text.trim()});
+    _p2p.enviar({
+      'op': 'auth',
+      'pin': _pinCtrl.text.trim(),        // master
+      'acceso': _accesoCtrl.text.trim(),  // pass de esta sesión
+    });
   }
 
   void _listar() {
@@ -359,21 +365,35 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
               child: TextField(
                 controller: _pinCtrl,
                 obscureText: true,
-                keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
-                  labelText: 'PIN del servidor',
+                  labelText: 'Pass master',
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
               ),
             ),
             const SizedBox(width: 8),
-            FilledButton(
-              onPressed:
-                  _autenticado || !_p2p.conectado ? null : _autenticar,
-              child: Text(_autenticado ? 'OK' : 'Entrar'),
+            Expanded(
+              child: TextField(
+                controller: _accesoCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Pass de acceso',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
             ),
           ]),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton(
+              onPressed:
+                  _autenticado || !_p2p.conectado ? null : _autenticar,
+              child: Text(_autenticado ? 'Autenticado' : 'Entrar'),
+            ),
+          ),
           const SizedBox(height: 10),
           Row(children: [
             FilledButton.tonalIcon(

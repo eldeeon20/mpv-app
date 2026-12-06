@@ -24,6 +24,7 @@ activa):
 
 import argparse
 import asyncio
+import hmac
 import json
 import re
 from pathlib import Path
@@ -34,6 +35,11 @@ from aiohttp import WSMsgType, web
 NOMBRE_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
 MAX_INTENTOS_PIN = 5
 TAM_CHUNK = 256 * 1024
+
+
+def _igual(a: str, b: str) -> bool:
+    """Comparación en tiempo constante (no filtra por prefijo)."""
+    return hmac.compare_digest(a.encode(), b.encode())
 
 
 class Almacen:
@@ -105,10 +111,13 @@ class Escritor:
 class Sesion:
     """Una conexión WebSocket autenticada con su estado de operación."""
 
-    def __init__(self, ws, almacen: Almacen, pin: str):
+    def __init__(self, ws, almacen: Almacen, master: str, acceso: str):
         self.ws = ws
         self.almacen = almacen
-        self.pin = pin
+        # master: autoriza la conexión. acceso: autoriza los datos
+        # (se elige por sesión y el cliente la manda en el auth).
+        self.master = master
+        self.acceso = acceso
         self.autenticado = False
         self.intentos = 0
         self.escritor = None
@@ -119,6 +128,12 @@ class Sesion:
     async def enviar_binario(self, datos: bytes):
         for i in range(0, len(datos), TAM_CHUNK):
             await self.ws.send_bytes(datos[i:i + TAM_CHUNK])
+
+    async def _fallo(self, motivo: str):
+        self.intentos += 1
+        await self.enviar_json({"ok": False, "error": motivo})
+        if self.intentos >= MAX_INTENTOS_PIN:
+            await self.ws.close()
 
     async def al_mensaje(self, msg):
         if msg.type == WSMsgType.BINARY:
@@ -148,15 +163,16 @@ class Sesion:
     async def al_comando(self, cmd: dict):
         op = cmd.get("op")
         if op == "auth":
-            if str(cmd.get("pin", "")) == self.pin:
-                self.autenticado = True
-                await self.enviar_json({"ok": True})
-            else:
-                self.intentos += 1
-                await self.enviar_json(
-                    {"ok": False, "error": "PIN incorrecto"})
-                if self.intentos >= MAX_INTENTOS_PIN:
-                    await self.ws.close()
+            master = str(cmd.get("pin", ""))
+            acceso = str(cmd.get("acceso", ""))
+            if not _igual(master, self.master):
+                await self._fallo("pass master incorrecta")
+                return
+            if not _igual(acceso, self.acceso):
+                await self._fallo("pass de acceso incorrecta")
+                return
+            self.autenticado = True
+            await self.enviar_json({"ok": True})
             return
         if not self.autenticado:
             await self.enviar_json({"ok": False, "error": "no autenticado"})
@@ -187,7 +203,8 @@ class Sesion:
                 {"ok": False, "error": f"op desconocida: {op}"})
 
 
-async def conectar(url: str, almacen: Almacen, pin: str):
+async def conectar(url: str, almacen: Almacen, master: str,
+                   acceso: str):
     """Modo inverso: la VM sale y se conecta al WebSocket de la app.
 
     Útil cuando el servidor no tiene puerto entrante (solo salida TCP).
@@ -196,7 +213,7 @@ async def conectar(url: str, almacen: Almacen, pin: str):
     async with aiohttp.ClientSession() as sesion_http:
         async with sesion_http.ws_connect(url) as ws:
             print(f"[ws] conectado a {url}", flush=True)
-            sesion = Sesion(ws, almacen, pin)
+            sesion = Sesion(ws, almacen, master, acceso)
             async for msg in ws:
                 await sesion.al_mensaje(msg)
             if sesion.escritor is not None:
@@ -204,12 +221,13 @@ async def conectar(url: str, almacen: Almacen, pin: str):
             print("[ws] desconectado", flush=True)
 
 
-async def servidor(almacen: Almacen, pin: str, puerto: int):
+async def servidor(almacen: Almacen, master: str, acceso: str,
+                   puerto: int):
     async def ws_handler(request):
         ws = web.WebSocketResponse(max_msg_size=0)
         await ws.prepare(request)
         print("[ws] cliente conectado", flush=True)
-        sesion = Sesion(ws, almacen, pin)
+        sesion = Sesion(ws, almacen, master, acceso)
         async for msg in ws:
             await sesion.al_mensaje(msg)
         if sesion.escritor is not None:
@@ -224,13 +242,16 @@ async def servidor(almacen: Almacen, pin: str, puerto: int):
     site = web.TCPSite(runner, "0.0.0.0", puerto)
     await site.start()
     print(f"escuchando en ws://0.0.0.0:{puerto}/ws "
-          f"(PIN de {len(pin)} dígitos)", flush=True)
+          f"(master de {len(master)} caracteres)", flush=True)
     await asyncio.Event().wait()
 
 
 def main():
     ap = argparse.ArgumentParser(description="Servidor ciego MediaBlock")
-    ap.add_argument("--pin", required=True, help="PIN de conexión")
+    ap.add_argument("--pin", required=True,
+                    help="pass master (autoriza la conexión)")
+    ap.add_argument("--acceso", default=None,
+                    help="pass de acceso por sesión (default: la master)")
     ap.add_argument("--carpeta", default="./datos",
                     help="carpeta donde guarda los blobs")
     ap.add_argument("--puerto", type=int, default=8765)
@@ -238,12 +259,14 @@ def main():
                     help="ws://ip-de-la-app:puerto/ws (modo inverso: "
                          "la VM se conecta a la app; no escucha)")
     args = ap.parse_args()
+    acceso = args.acceso or args.pin
     almacen = Almacen(Path(args.carpeta))
     try:
         if args.conectar:
-            asyncio.run(conectar(args.conectar, almacen, args.pin))
+            asyncio.run(
+                conectar(args.conectar, almacen, args.pin, acceso))
         else:
-            asyncio.run(servidor(almacen, args.pin, args.puerto))
+            asyncio.run(servidor(almacen, args.pin, acceso, args.puerto))
     except KeyboardInterrupt:
         pass
 
