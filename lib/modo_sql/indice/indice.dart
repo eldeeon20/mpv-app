@@ -109,7 +109,15 @@ class Indice {
         'CREATE TABLE IF NOT EXISTS kaggle_config(username TEXT, key TEXT);');
     // Qué moldes ya se subieron a Kaggle (y con qué slug).
     db.execute('CREATE TABLE IF NOT EXISTS kaggle_subidos('
-        'molde TEXT PRIMARY KEY, slug TEXT NOT NULL, updated_at INTEGER);');
+        'molde TEXT PRIMARY KEY, slug TEXT NOT NULL, espacio TEXT, '
+        'updated_at INTEGER);');
+    final kaggleCols = {
+      for (final row in db.select('PRAGMA table_info(kaggle_subidos);'))
+        '${row['name']}': true,
+    };
+    if (!kaggleCols.containsKey('espacio')) {
+      db.execute('ALTER TABLE kaggle_subidos ADD COLUMN espacio TEXT;');
+    }
     db.execute('CREATE TABLE IF NOT EXISTS cloud_accounts('
         'account_id TEXT PRIMARY KEY, provider TEXT NOT NULL, name TEXT NOT NULL, '
         'destination TEXT NOT NULL, secret TEXT NOT NULL);');
@@ -1173,26 +1181,35 @@ class Indice {
     required String pass,
     required String molde,
     required String slug,
+    String espacio = 'dataset',
   }) async {
     final caja = await _caja(pass);
     try {
       caja.db.execute(
-        'INSERT OR REPLACE INTO kaggle_subidos(molde, slug, updated_at) '
-        'VALUES (?, ?, ?);',
-        [molde, slug, DateTime.now().millisecondsSinceEpoch],
+        'INSERT OR REPLACE INTO kaggle_subidos'
+        '(molde, slug, espacio, updated_at) VALUES (?, ?, ?, ?);',
+        [molde, slug, espacio, DateTime.now().millisecondsSinceEpoch],
       );
     } finally {
       caja.cerrar();
     }
   }
 
-  /// Moldes ya subidos a Kaggle: molde -> slug.
-  static Future<Map<String, String>> kaggleSubidos(String pass) async {
+  /// Moldes ya subidos a Kaggle: molde -> (slug, espacio).
+  /// El espacio ('dataset' o 'model') dice de dónde recuperarlo.
+  static Future<Map<String, ({String slug, String espacio})>>
+      kaggleSubidos(String pass) async {
     final caja = await _caja(pass);
     try {
-      final filas = caja.db.select('SELECT molde, slug FROM kaggle_subidos;');
+      final filas = caja.db.select(
+          "SELECT molde, slug, COALESCE(espacio, 'dataset') AS espacio "
+          'FROM kaggle_subidos;');
       return {
-        for (final f in filas) '${f['molde']}': '${f['slug']}',
+        for (final f in filas)
+          '${f['molde']}': (
+            slug: '${f['slug']}',
+            espacio: '${f['espacio']}',
+          ),
       };
     } finally {
       caja.cerrar();

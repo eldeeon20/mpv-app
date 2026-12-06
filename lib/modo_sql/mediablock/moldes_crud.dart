@@ -482,21 +482,22 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           final passIndice = await _passIndice();
           final cred = await Indice.credencialesKaggle(passIndice);
           final subidos = await Indice.kaggleSubidos(passIndice);
-          final slug = subidos[nombre];
+          final infoKaggle = subidos[nombre];
           if (cred.username.isNotEmpty &&
               cred.key.isNotEmpty &&
-              slug != null) {
+              infoKaggle != null) {
             CreateMoldeSql.remoto = (molde, absoluto, largo) =>
                 _kaggle.leerRango(
                   user: cred.username,
                   key: cred.key,
                   owner: cred.username,
-                  dataset: slug,
+                  dataset: infoKaggle.slug,
                   archivo: '$molde.mld',
                   inicio: absoluto,
                   largo: largo,
                 );
-            _add('· remoto Kaggle listo ($slug: solo lo no cacheado)');
+            _add('· remoto Kaggle listo (${infoKaggle.espacio}: '
+                '${infoKaggle.slug}, solo lo no cacheado)');
           }
         } catch (e) {
           _add('⚠ remoto Kaggle no disponible: $e');

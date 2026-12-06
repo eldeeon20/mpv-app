@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
+
+import 'package:cryptography/cryptography.dart';
 
 /// Enchufe WebSocket (TCP) al servidor ciego MediaBlock (Python).
 ///
@@ -19,6 +22,9 @@ class MediaBlockP2P {
   String _estado = 'desconectado';
   bool autenticado = false;
   String nombreServidor = '';
+  String serverPub = '';
+  bool serverCertificado = false;
+  Completer<String>? _proof;
 
   // Respuestas del protocolo que esperan un Future (put/get).
   final _pendientes = <String, Completer<void>>{};
@@ -81,6 +87,15 @@ class MediaBlockP2P {
         try {
           final json = jsonDecode(texto) as Map<String, dynamic>;
           final op = '${json['op'] ?? ''}';
+          if (op == 'hello') {
+            serverPub = '${json['pub'] ?? ''}';
+            nombreServidor = '${json['server'] ?? nombreServidor}';
+          }
+          if (op == 'proof') {
+            final sig = '${json['sig'] ?? ''}';
+            final c = _proof;
+            if (c != null && !c.isCompleted) c.complete(sig);
+          }
           if (op == 'get_ready') {
             _bajadaFalta = (json['length'] as num?)?.toInt() ?? 0;
             if (_bajadaFalta == 0) _terminarBajada();
@@ -93,6 +108,7 @@ class MediaBlockP2P {
       onDone: () {
         _ws = null;
         autenticado = false;
+        serverCertificado = false;
         if (_bajadaFin != null && !_bajadaFin!.isCompleted) {
           _bajadaFin!.completeError(StateError('conexión cerrada'));
         }

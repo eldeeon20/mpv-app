@@ -153,6 +153,72 @@ class KaggleService {
         'Kaggle download falló (${r.statusCode}): ${r.body}');
   }
 
+  /// Cuota publicada por Kaggle (200 GB para datasets privados y
+  /// 200 GB para modelos privados).
+  static const cuotaPorEspacio = 200000000000;
+
+  /// Espacio usado de datasets y modelos privados vía el MCP de Kaggle.
+  /// [token] = token Bearer (KGAT_...). Devuelve bytes usados por espacio.
+  Future<({int datasets, int modelos})> espacioUsado({
+    required String token,
+    required String owner,
+  }) async {
+    final ds = await _mcp(token, 'search_datasets',
+        {'group': 'My', 'pageSize': 100});
+    final listaDs = (ds['datasets'] as List? ?? [])
+        .whereType<Map>()
+        .where((d) => d['is_private'] == true);
+    final usadoDs = listaDs.fold<int>(
+        0, (a, d) => a + ((d['total_bytes'] as num?)?.toInt() ?? 0));
+
+    final mo = await _mcp(token, 'list_models', {
+      'owner': owner,
+      'hasOwner': true,
+      'pageSize': 100,
+      'hasPageSize': true,
+    });
+    final listaMo = (mo['models'] as List? ?? []).whereType<Map>();
+    final usadoMo = listaMo.fold<int>(
+        0,
+        (a, m) =>
+            a +
+            (((m['total_bytes'] ?? m['totalBytes']) as num?)?.toInt() ?? 0));
+    return (datasets: usadoDs, modelos: usadoMo);
+  }
+
+  Future<Map<String, dynamic>> _mcp(
+      String token, String tool, Map<String, Object?> request) async {
+    final payload = jsonEncode({
+      'jsonrpc': '2.0',
+      'id': 1,
+      'method': 'tools/call',
+      'params': {
+        'name': tool,
+        'arguments': {'request': request},
+      },
+    });
+    final r = await _client
+        .post(
+          Uri.parse('https://www.kaggle.com/mcp'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json, text/event-stream',
+            'Content-Type': 'application/json',
+          },
+          body: payload,
+        )
+        .timeout(_timeout);
+    if (r.statusCode < 200 || r.statusCode >= 300) {
+      throw KaggleHttpError(
+          r.statusCode, 'Kaggle MCP ${r.statusCode}: ${r.body}');
+    }
+    final cuerpo =
+        r.body.contains('data: ') ? r.body.split('data: ').last : r.body;
+    final data = jsonDecode(cuerpo) as Map<String, dynamic>;
+    final texto = ((data['result']['content'] as List)[0] as Map)['text'];
+    return jsonDecode('$texto') as Map<String, dynamic>;
+  }
+
   Future<String> crearDataset({
     required String user,
     required String key,

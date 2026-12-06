@@ -5,6 +5,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
   Future<void> _nubeDeMolde(String nombre) async {
     try {
       final pass = await _passIndice();
+      final kaggleCred = await Indice.credencialesKaggle(pass);
       final ent = await Indice.entrada(pass: pass, nombre: nombre);
       if (ent == null || !mounted) return;
 
@@ -88,6 +89,35 @@ extension HfFlujosExt on _MediaBlockScreenState {
                             '${((d['sql_size'] as num?) ?? 0) > 0 ? ' + sql' : ''}',
                           ),
                         ),
+                  const SizedBox(height: 14),
+                  const Text('Kaggle',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  if (kaggleCred.username.isEmpty || kaggleCred.key.isEmpty)
+                    const Text('Sin credenciales de Kaggle (agregá una cuenta).')
+                  else
+                    FutureBuilder<({int datasets, int modelos})>(
+                      future: _kaggle.espacioUsado(
+                          token: kaggleCred.key, owner: kaggleCred.username),
+                      builder: (context, snap) {
+                        if (snap.connectionState != ConnectionState.done) {
+                          return const Text('Consultando espacio…');
+                        }
+                        if (snap.hasError) {
+                          return Text('Espacio no disponible: ${snap.error}',
+                              style: const TextStyle(fontSize: 12));
+                        }
+                        final e = snap.data!;
+                        String txt(int usado) {
+                          final libre =
+                              KaggleService.cuotaPorEspacio - usado;
+                          return 'usado ${(usado / 1e9).toStringAsFixed(2)} GB'
+                              ' · libre ${(libre / 1e9).toStringAsFixed(2)} GB';
+                        }
+
+                        return Text('Dataset: ${txt(e.datasets)}\n'
+                            'Modelo: ${txt(e.modelos)}');
+                      },
+                    ),
                   const SizedBox(height: 16),
                   Wrap(
                     spacing: 8,
@@ -1066,8 +1096,9 @@ extension HfFlujosExt on _MediaBlockScreenState {
               ? slugBase
               : 'mpv-${slugBase.isEmpty ? 'molde' : slugBase}';
           if (yaSubidos.containsKey(nombre)) {
+            final previo = yaSubidos[nombre]!;
             _add('· Kaggle "$nombre": ya estaba en '
-                '${yaSubidos[nombre]} (se sube igual)');
+                '${previo.slug} (${previo.espacio}, se sube igual)');
           }
           final token = await _kaggle.subirArchivo(
             user: cred.username,

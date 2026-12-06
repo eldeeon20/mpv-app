@@ -31,6 +31,8 @@ from pathlib import Path
 
 import aiohttp
 from aiohttp import WSMsgType, web
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 NOMBRE_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
 MAX_INTENTOS_PIN = 5
@@ -40,6 +42,29 @@ TAM_CHUNK = 256 * 1024
 def _igual(a: str, b: str) -> bool:
     """Comparación en tiempo constante (no filtra por prefijo)."""
     return hmac.compare_digest(a.encode(), b.encode())
+
+
+def cargar_llave_servidor(carpeta: Path) -> Ed25519PrivateKey:
+    """Par de llaves del server: se genera una vez y queda en disco."""
+    carpeta.mkdir(parents=True, exist_ok=True)
+    ruta = carpeta / "server_key.hex"
+    if ruta.exists():
+        return Ed25519PrivateKey.from_private_bytes(
+            bytes.fromhex(ruta.read_text().strip()))
+    llave = Ed25519PrivateKey.generate()
+    ruta.write_text(llave.private_bytes(
+        serialization.Encoding.Raw,
+        serialization.PrivateFormat.Raw,
+        serialization.NoEncryption(),
+    ).hex())
+    return llave
+
+
+def publica_hex(llave: Ed25519PrivateKey) -> str:
+    return llave.public_key().public_bytes(
+        serialization.Encoding.Raw,
+        serialization.PublicFormat.Raw,
+    ).hex()
 
 
 class Almacen:
@@ -112,10 +137,11 @@ class Sesion:
     """Una conexión WebSocket autenticada con su estado de operación."""
 
     def __init__(self, ws, almacen: Almacen, master: str, acceso: str,
-                 nombre: str = "server"):
+                 nombre: str = "server", llave=None):
         self.ws = ws
         self.almacen = almacen
         self.nombre = nombre
+        self.llave = llave
         # master: autoriza la conexión. acceso: autoriza los datos
         # (se elige por sesión y el cliente la manda en el auth).
         self.master = master
@@ -164,6 +190,19 @@ class Sesion:
 
     async def al_comando(self, cmd: dict):
         op = cmd.get("op")
+        if op == "challenge":
+            # Prueba de identidad: firmamos el nonce de la app con la
+            # llave privada del server (no autentica datos, autentica
+            # al server).
+            nonce = bytes.fromhex(str(cmd.get("nonce", "")))
+            if self.llave is None:
+                await self.enviar_json(
+                    {"op": "proof", "error": "server sin llave"})
+                return
+            firma = self.llave.sign(nonce)
+            await self.enviar_json(
+                {"op": "proof", "sig": firma.hex()})
+            return
         if op == "auth":
             master = str(cmd.get("pin", ""))
             acceso = str(cmd.get("acceso", ""))
@@ -206,7 +245,7 @@ class Sesion:
 
 
 async def conectar(url: str, almacen: Almacen, master: str,
-                   acceso: str, nombre: str = "server"):
+                   acceso: str, nombre: str = "server", llave=None):
     """Modo inverso: la VM sale y se conecta al WebSocket de la app.
 
     Útil cuando el servidor no tiene puerto entrante (solo salida TCP).
@@ -215,7 +254,12 @@ async def conectar(url: str, almacen: Almacen, master: str,
     async with aiohttp.ClientSession() as sesion_http:
         async with sesion_http.ws_connect(url) as ws:
             print(f"[ws] conectado a {url}", flush=True)
-            sesion = Sesion(ws, almacen, master, acceso, nombre)
+            sesion = Sesion(ws, almacen, master, acceso, nombre, llave)
+            await ws.send_str(json.dumps({
+                "op": "hello",
+                "server": nombre,
+                "pub": publica_hex(llave) if llave else "",
+            }))
             async for msg in ws:
                 await sesion.al_mensaje(msg)
             if sesion.escritor is not None:
@@ -224,12 +268,17 @@ async def conectar(url: str, almacen: Almacen, master: str,
 
 
 async def servidor(almacen: Almacen, master: str, acceso: str,
-                   puerto: int, nombre: str = "server"):
+                   puerto: int, nombre: str = "server", llave=None):
     async def ws_handler(request):
         ws = web.WebSocketResponse(max_msg_size=0)
         await ws.prepare(request)
         print("[ws] cliente conectado", flush=True)
-        sesion = Sesion(ws, almacen, master, acceso, nombre)
+        sesion = Sesion(ws, almacen, master, acceso, nombre, llave)
+        await ws.send_str(json.dumps({
+            "op": "hello",
+            "server": nombre,
+            "pub": publica_hex(llave) if llave else "",
+        }))
         async for msg in ws:
             await sesion.al_mensaje(msg)
         if sesion.escritor is not None:
@@ -265,13 +314,15 @@ def main():
     args = ap.parse_args()
     acceso = args.acceso or args.pin
     almacen = Almacen(Path(args.carpeta))
+    llave = cargar_llave_servidor(Path(args.carpeta))
+    print(f"server pub (certificado): {publica_hex(llave)}", flush=True)
     try:
         if args.conectar:
             asyncio.run(conectar(args.conectar, almacen, args.pin, acceso,
-                                 args.server_name))
+                                 args.server_name, llave))
         else:
             asyncio.run(servidor(almacen, args.pin, acceso, args.puerto,
-                                 args.server_name))
+                                 args.server_name, llave))
     except KeyboardInterrupt:
         pass
 
