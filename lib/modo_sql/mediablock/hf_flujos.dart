@@ -1033,20 +1033,24 @@ extension HfFlujosExt on _MediaBlockScreenState {
       if (hashMld.isEmpty) {
         throw StateError('no se pudo calcular el hash del .mld');
       }
-      final hashSql = '${ent?['hash_sql'] ?? ''}';
+      var hashSql = '${ent?['hash_sql'] ?? ''}';
       _add('· servidor: subiendo $hashMld.mld '
           '(${(await mld.length()) ~/ 1024} KB)…');
       await p2p.subirArchivo('$hashMld.mld', mld);
       var sqlSize = 0;
-      if (hashSql.isNotEmpty) {
-        final dir = await CreateMoldeSql.dirSql() ?? '';
-        final sqlNombre =
-            'm_${nombre.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}.db';
-        final sql = File('$dir/$sqlNombre');
-        if (await sql.exists()) {
-          sqlSize = await sql.length();
-          await p2p.subirArchivo('$hashSql.db', sql);
+      final dir = await CreateMoldeSql.dirSql() ?? '';
+      final sqlNombre =
+          'm_${nombre.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}.db';
+      final sql = File('$dir/$sqlNombre');
+      if (await sql.exists()) {
+        // Sin hash registrado se calcula del propio .db.
+        if (hashSql.isEmpty) {
+          hashSql = await ShakeXorMolde.sha256Archivo(sql.path);
         }
+        sqlSize = await sql.length();
+        _add('· servidor: subiendo $hashSql.db '
+            '(${sqlSize ~/ 1024} KB)…');
+        await p2p.subirArchivo('$hashSql.db', sql);
       }
       await Indice.guardarDestino(
         pass: pass,
