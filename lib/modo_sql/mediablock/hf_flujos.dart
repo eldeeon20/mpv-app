@@ -5,10 +5,10 @@ extension HfFlujosExt on _MediaBlockScreenState {
   Future<void> _nubeDeMolde(String nombre) async {
     try {
       final pass = await _passIndice();
-      final kaggleCred = await Indice.credencialesKaggle(pass);
       final ent = await Indice.entrada(pass: pass, nombre: nombre);
       if (ent == null || !mounted) return;
 
+      final kaggleCred = await Indice.credencialesKaggle(pass);
       final destinos =
           await Indice.destinosMolde(pass: pass, nombre: nombre);
       final manifiesto =
@@ -89,6 +89,35 @@ extension HfFlujosExt on _MediaBlockScreenState {
                             '${((d['sql_size'] as num?) ?? 0) > 0 ? ' + sql' : ''}',
                           ),
                         ),
+                  const SizedBox(height: 14),
+                  const Text('Kaggle (200 GB por espacio)',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  if (kaggleCred.username.isEmpty || kaggleCred.key.isEmpty)
+                    const Text('Sin credenciales de Kaggle.')
+                  else
+                    FutureBuilder<({int datasets, int modelos})>(
+                      future: _kaggle.espacioUsado(
+                          token: kaggleCred.key, owner: kaggleCred.username),
+                      builder: (context, snap) {
+                        if (snap.connectionState != ConnectionState.done) {
+                          return const Text('Consultando espacio…');
+                        }
+                        if (snap.hasError) {
+                          return Text('Espacio no disponible: ${snap.error}',
+                              style: const TextStyle(fontSize: 12));
+                        }
+                        final e = snap.data!;
+                        String txt(int usado) {
+                          final libre =
+                              KaggleService.cuotaPorEspacio - usado;
+                          return 'usado ${(usado / 1e9).toStringAsFixed(2)} GB'
+                              ' · libre ${(libre / 1e9).toStringAsFixed(2)} GB';
+                        }
+
+                        return Text('Dataset: ${txt(e.datasets)}\n'
+                            'Modelo: ${txt(e.modelos)}');
+                      },
+                    ),
                   const SizedBox(height: 16),
                   Wrap(
                     spacing: 8,
@@ -115,9 +144,14 @@ extension HfFlujosExt on _MediaBlockScreenState {
                         label: const Text('Enviar a servidor'),
                       ),
                       FilledButton.tonalIcon(
-                        onPressed: () => Navigator.pop(ctx, 'kaggle'),
+                        onPressed: () => Navigator.pop(ctx, 'kaggle_dataset'),
                         icon: const Icon(Icons.cloud_upload_outlined),
-                        label: const Text('Subir a Kaggle'),
+                        label: const Text('Kaggle dataset'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () => Navigator.pop(ctx, 'kaggle_model'),
+                        icon: const Icon(Icons.model_training_outlined),
+                        label: const Text('Kaggle model'),
                       ),
                     ],
                   ),
@@ -148,8 +182,11 @@ extension HfFlujosExt on _MediaBlockScreenState {
         case 'p2p':
           await _subirMoldeP2PDesdeNube(nombre);
           break;
-        case 'kaggle':
-          await _kaggleSubirMolde(soloNombre: nombre);
+        case 'kaggle_dataset':
+          await _kaggleSubirMolde(soloNombre: nombre, espacio: 'dataset');
+          break;
+        case 'kaggle_model':
+          await _kaggleSubirMolde(soloNombre: nombre, espacio: 'model');
           break;
       }
     } catch (e) {
@@ -1078,7 +1115,8 @@ extension HfFlujosExt on _MediaBlockScreenState {
   /// Sube el `.mld` de un molde a Kaggle como dataset privado.
   /// El nombre remoto se deriva del molde; si el dataset ya existe
   /// se crea una versión nueva, si no se crea el dataset.
-  Future<void> _kaggleSubirMolde({String? soloNombre}) async {
+  Future<void> _kaggleSubirMolde(
+      {String? soloNombre, String espacio = 'dataset'}) async {
     final nombres = soloNombre != null
         ? [soloNombre]
         : (_selSubir.isNotEmpty
@@ -1123,6 +1161,43 @@ extension HfFlujosExt on _MediaBlockScreenState {
             nombreRemoto: '$nombre.mld',
             archivo: archivo,
           );
+          if (espacio == 'model') {
+            const framework = 'other';
+            const instancia = 'mediablock';
+            try {
+              await _kaggle.crearVersionModelo(
+                user: cred.username,
+                key: cred.key,
+                modelSlug: slug,
+                instanciaSlug: instancia,
+                framework: framework,
+                token: token,
+                notas: 'molde $nombre',
+              );
+              _add('✓ Kaggle model "$nombre": versión en $slug');
+            } on KaggleHttpError catch (e) {
+              if (e.status != 404 && e.status != 403) rethrow;
+              await _kaggle.crearModelo(
+                user: cred.username,
+                key: cred.key,
+                titulo: nombre,
+                slug: slug,
+              );
+              await _kaggle.crearInstanciaModelo(
+                user: cred.username,
+                key: cred.key,
+                modelSlug: slug,
+                instanciaSlug: instancia,
+                framework: framework,
+                token: token,
+                descripcion: 'molde $nombre',
+              );
+              _add('✓ Kaggle model "$nombre": creado $slug');
+            }
+            await Indice.guardarKaggleSubido(
+                pass: pass, molde: nombre, slug: slug, espacio: 'model');
+            continue;
+          }
           try {
             await _kaggle.crearVersion(
               user: cred.username,
@@ -1146,7 +1221,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
             _add('✓ Kaggle "$nombre": dataset nuevo $slug');
           }
           await Indice.guardarKaggleSubido(
-              pass: pass, molde: nombre, slug: slug);
+              pass: pass, molde: nombre, slug: slug, espacio: 'dataset');
         } catch (e) {
           _add('✗ Kaggle "$nombre": $e');
         }
