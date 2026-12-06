@@ -23,6 +23,7 @@ class MediaBlockP2P {
   bool autenticado = false;
   String nombreServidor = '';
   String serverPub = '';
+  String serverNpub = '';
   bool serverCertificado = false;
   Completer<String>? _proof;
 
@@ -92,6 +93,7 @@ class MediaBlockP2P {
           final op = '${json['op'] ?? ''}';
           if (op == 'hello') {
             serverPub = '${json['pub'] ?? ''}';
+            serverNpub = '${json['npub'] ?? serverNpub}';
             nombreServidor = '${json['server'] ?? nombreServidor}';
             // Avisa a la UI sin cambiar el estado del socket.
             if (!_estados.isClosed) _estados.add(estadosActuales);

@@ -127,9 +127,11 @@ class IdentidadP2P {
         if ('${j['pass'] ?? ''}' != master) continue;
         final hash = '${j['hash'] ?? ''}';
         if (hash.isNotEmpty) {
+          // Mismo orden que el server:
+          // sha256(npub_app | npub_server | pub_ws | master)
           final esperado = pubs.map((pub) => hashlib.sha256
               .convert(utf8.encode(
-                  '${item.senderNpub}|$pub|$master'))
+                  '$_nostrPublica|${item.senderNpub}|$pub|$master'))
               .hex());
           if (!esperado.contains(hash)) continue;
         }

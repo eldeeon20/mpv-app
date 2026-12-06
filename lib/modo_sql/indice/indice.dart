@@ -115,7 +115,14 @@ class Indice {
     // reiniciar. index.db ya va cifrado con la pass del índice.
     db.execute('CREATE TABLE IF NOT EXISTS p2p_servers('
         'nombre TEXT PRIMARY KEY, url TEXT NOT NULL, master TEXT, '
-        'acceso TEXT, pub TEXT, updated_at INTEGER);');
+        'acceso TEXT, pub TEXT, npub TEXT, updated_at INTEGER);');
+    final p2pCols = {
+      for (final row in db.select('PRAGMA table_info(p2p_servers);'))
+        '${row['name']}': true,
+    };
+    if (!p2pCols.containsKey('npub')) {
+      db.execute('ALTER TABLE p2p_servers ADD COLUMN npub TEXT;');
+    }
     final kaggleCols = {
       for (final row in db.select('PRAGMA table_info(kaggle_subidos);'))
         '${row['name']}': true,
@@ -1185,23 +1192,25 @@ class Indice {
   static Future<void> guardarServidorP2P({
     required String pass,
     required String nombre,
-    required String url,
     required String master,
     required String acceso,
     String pub = '',
+    String npub = '',
   }) async {
     final caja = await _caja(pass);
     try {
       caja.db.execute(
         'INSERT OR REPLACE INTO p2p_servers'
-        '(nombre, url, master, acceso, pub, updated_at) '
-        'VALUES (?, ?, ?, ?, ?, ?);',
+        '(nombre, url, master, acceso, pub, npub, updated_at) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?);',
         [
           nombre,
-          url,
+          // La URL cambia (la IP no es identidad): no se guarda.
+          '',
           master,
           acceso,
           pub,
+          npub,
           DateTime.now().millisecondsSinceEpoch,
         ],
       );
@@ -1215,7 +1224,7 @@ class Indice {
     final caja = await _caja(pass);
     try {
       return caja.db.select(
-          'SELECT nombre, url, master, acceso, pub FROM p2p_servers '
+          'SELECT nombre, master, acceso, pub, npub FROM p2p_servers '
           'ORDER BY nombre;');
     } finally {
       caja.cerrar();

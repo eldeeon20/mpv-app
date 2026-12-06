@@ -72,11 +72,13 @@ def cargar_llave_servidor(carpeta: Path,
     return llave
 
 
-def hash_servidor(npub: str, pub_ws: str, master: str) -> str:
-    """Ata la identidad Nostr (npub) a la del WebSocket (ed25519) y a la
-    master: la app solo responde si coincide con un server que ya conoce."""
+def hash_servidor(npub_app: str, npub_server: str, pub_ws: str,
+                  master: str) -> str:
+    """Ata las dos identidades Nostr (app y server), la del WebSocket
+    (ed25519) y la master: la app solo responde si coincide con un
+    server que ya conoce."""
     return hashlib.sha256(
-        f"{npub}|{pub_ws}|{master}".encode()).hexdigest()
+        f"{npub_app}|{npub_server}|{pub_ws}|{master}".encode()).hexdigest()
 
 
 def publica_hex(llave: Ed25519PrivateKey) -> str:
@@ -266,7 +268,8 @@ class Sesion:
 
 
 async def conectar(url: str, almacen: Almacen, master: str,
-                   acceso: str, nombre: str = "server", llave=None):
+                   acceso: str, nombre: str = "server", llave=None,
+                   npub: str | None = None):
     """Modo inverso: la VM sale y se conecta al WebSocket de la app.
 
     Útil cuando el servidor no tiene puerto entrante (solo salida TCP).
@@ -280,6 +283,8 @@ async def conectar(url: str, almacen: Almacen, master: str,
                 "op": "hello",
                 "server": nombre,
                 "pub": publica_hex(llave) if llave else "",
+                # Identidad Nostr del server (para atar el hash).
+                "npub": npub or "",
             }))
             async for msg in ws:
                 await sesion.al_mensaje(msg)
@@ -289,7 +294,8 @@ async def conectar(url: str, almacen: Almacen, master: str,
 
 
 async def servidor(almacen: Almacen, master: str, acceso: str,
-                   puerto: int, nombre: str = "server", llave=None):
+                   puerto: int, nombre: str = "server", llave=None,
+                   npub: str | None = None):
     async def ws_handler(request):
         ws = web.WebSocketResponse(max_msg_size=0)
         await ws.prepare(request)
@@ -299,6 +305,7 @@ async def servidor(almacen: Almacen, master: str, acceso: str,
             "op": "hello",
             "server": nombre,
             "pub": publica_hex(llave) if llave else "",
+            "npub": npub or "",
         }))
         async for msg in ws:
             await sesion.al_mensaje(msg)
@@ -348,24 +355,26 @@ def main():
     print(f"server pub (certificado): {publica_hex(llave)}", flush=True)
     # Identidad Nostr PERSISTENTE: se genera una vez y se reusa en cada
     # reinicio (si falta, el WS sigue funcionando igual).
-    npub = args.npub
+    npub_server = None
     try:
         from nostr_identidad import cargar_nsec, npub_de
-        npub = npub_de(cargar_nsec())
-        print(f"nostr npub: {npub}", flush=True)
+        npub_server = npub_de(cargar_nsec())
+        print(f"nostr npub del server: {npub_server}", flush=True)
     except RuntimeError:
         pass
-    if npub:
+    if args.npub:
+        print(f"npub de la app: {args.npub}", flush=True)
+    if args.npub and npub_server:
         print("hash server: "
-              f"{hash_servidor(npub, publica_hex(llave), args.pin)}",
+              f"{hash_servidor(args.npub, npub_server, publica_hex(llave), args.pin)}",
               flush=True)
     try:
         if args.conectar:
             asyncio.run(conectar(args.conectar, almacen, args.pin, acceso,
-                                 args.server_name, llave))
+                                 args.server_name, llave, npub_server))
         else:
             asyncio.run(servidor(almacen, args.pin, acceso, args.puerto,
-                                 args.server_name, llave))
+                                 args.server_name, llave, npub_server))
     except KeyboardInterrupt:
         pass
 

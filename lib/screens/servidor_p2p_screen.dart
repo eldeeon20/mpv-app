@@ -329,18 +329,16 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       return;
     }
     try {
-      final nombre =
-          _serverName.isNotEmpty ? _serverName : _urlCtrl.text.trim();
-      if (nombre.isEmpty || _urlCtrl.text.trim().isEmpty) {
-        throw StateError('faltan servidor o URL');
-      }
+      final nombre = _serverName.isNotEmpty
+          ? _serverName
+          : (_p2p.serverNpub.isNotEmpty ? _p2p.serverNpub : 'server');
       await Indice.guardarServidorP2P(
         pass: pass,
         nombre: nombre,
-        url: _urlCtrl.text.trim(),
         master: _pinCtrl.text.trim(),
         acceso: _accesoCtrl.text.trim(),
         pub: _p2p.serverPub,
+        npub: _p2p.serverNpub,
       );
       if (mounted) setState(() => _aviso = 'guardado en índice: $nombre');
     } catch (e) {
@@ -360,14 +358,14 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       final servidores = [
         for (final f in filas)
           {
-            'url': '${f['url']}',
+            'nombre': '${f['nombre']}',
             'pin': '${f['master'] ?? ''}',
             'acceso': '${f['acceso'] ?? ''}',
             'pub': '${f['pub'] ?? ''}',
-            'nombre': '${f['nombre']}',
+            'npub': '${f['npub'] ?? ''}',
           },
-        ..._servidores.where(
-            (s) => !filas.any((f) => '${f['url']}' == s['url'])),
+        ..._servidores.where((s) => !filas.any((f) =>
+            '${f['pub']}' == '${s['pub']}' && '${f['pub']}'.isNotEmpty)),
       ];
       if (mounted) {
         setState(() {
