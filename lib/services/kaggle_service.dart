@@ -157,66 +157,70 @@ class KaggleService {
   /// 200 GB para modelos privados).
   static const cuotaPorEspacio = 200000000000;
 
-  /// Espacio usado de datasets y modelos privados vía el MCP de Kaggle.
-  /// [token] = token Bearer (KGAT_...). Devuelve bytes usados por espacio.
+  /// Espacio usado de datasets y modelos privados vía la API REST
+  /// oficial con Bearer (KGAT_...). Devuelve bytes usados por espacio.
   Future<({int datasets, int modelos})> espacioUsado({
     required String token,
     required String owner,
   }) async {
-    final ds = await _mcp(token, 'search_datasets',
-        {'group': 'My', 'pageSize': 100});
-    final listaDs = (ds['datasets'] as List? ?? [])
-        .whereType<Map>()
-        .where((d) => d['is_private'] == true);
-    final usadoDs = listaDs.fold<int>(
-        0, (a, d) => a + ((d['total_bytes'] as num?)?.toInt() ?? 0));
-
-    final mo = await _mcp(token, 'list_models', {
-      'owner': owner,
-      'hasOwner': true,
-      'pageSize': 100,
-      'hasPageSize': true,
+    final ds = await _paged(token, '/api/v1/datasets/list', {'user': owner},
+        'datasets');
+    final usadoDs = ds.where(_privado).fold<int>(0, (a, d) => a + _tam(d));
+    final mo = await _paged(token, '/api/v1/models/list', {'owner': owner},
+        'models');
+    final usadoMo = mo.where(_privado).fold<int>(0, (a, m) {
+      var total = _tam(m);
+      if (total == 0) {
+        for (final i in (m['instances'] as List? ?? [])) {
+          if (i is Map) total += _tam(i);
+        }
+      }
+      return a + total;
     });
-    final listaMo = (mo['models'] as List? ?? []).whereType<Map>();
-    final usadoMo = listaMo.fold<int>(
-        0,
-        (a, m) =>
-            a +
-            (((m['total_bytes'] ?? m['totalBytes']) as num?)?.toInt() ?? 0));
     return (datasets: usadoDs, modelos: usadoMo);
   }
 
-  Future<Map<String, dynamic>> _mcp(
-      String token, String tool, Map<String, Object?> request) async {
-    final payload = jsonEncode({
-      'jsonrpc': '2.0',
-      'id': 1,
-      'method': 'tools/call',
-      'params': {
-        'name': tool,
-        'arguments': {'request': request},
-      },
-    });
-    final r = await _client
-        .post(
-          Uri.parse('https://www.kaggle.com/mcp'),
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Accept': 'application/json, text/event-stream',
-            'Content-Type': 'application/json',
-          },
-          body: payload,
-        )
-        .timeout(_timeout);
-    if (r.statusCode < 200 || r.statusCode >= 300) {
-      throw KaggleHttpError(
-          r.statusCode, 'Kaggle MCP ${r.statusCode}: ${r.body}');
+  static bool _privado(Map m) =>
+      m['isPrivate'] == true || m['is_private'] == true;
+
+  static int _tam(Map m) {
+    for (final k in ['totalBytes', 'total_bytes', 'totalSize', 'total_size']) {
+      final v = m[k];
+      if (v is num) return v.toInt();
     }
-    final cuerpo =
-        r.body.contains('data: ') ? r.body.split('data: ').last : r.body;
-    final data = jsonDecode(cuerpo) as Map<String, dynamic>;
-    final texto = ((data['result']['content'] as List)[0] as Map)['text'];
-    return jsonDecode('$texto') as Map<String, dynamic>;
+    return 0;
+  }
+
+  Future<List<Map<String, dynamic>>> _paged(
+      String token, String path, Map<String, String> params, String key) async {
+    final items = <Map<String, dynamic>>[];
+    var pageToken = '';
+    while (true) {
+      final q = {...params, 'pageSize': '100',
+        if (pageToken.isNotEmpty) 'pageToken': pageToken};
+      final url = Uri.parse('https://www.kaggle.com$path').replace(
+          queryParameters: q);
+      final r = await _client.get(url, headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      }).timeout(_timeout);
+      if (r.statusCode < 200 || r.statusCode >= 300) {
+        throw KaggleHttpError(
+            r.statusCode, 'Kaggle REST ${r.statusCode}: ${r.body}');
+      }
+      final data = jsonDecode(r.body);
+      if (data is List) {
+        items.addAll(data.whereType<Map>().map(
+            (e) => Map<String, dynamic>.from(e)));
+        return items;
+      }
+      final mapa = data as Map<String, dynamic>;
+      items.addAll((mapa[key] as List? ?? [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e)));
+      pageToken = '${mapa['nextPageToken'] ?? ''}';
+      if (pageToken.isEmpty) return items;
+    }
   }
 
   Future<String> crearDataset({
@@ -249,6 +253,108 @@ class KaggleService {
     if (r.statusCode < 200 || r.statusCode >= 300) {
       throw KaggleHttpError(
           r.statusCode, 'Kaggle create/new falló (${r.statusCode}): ${r.body}');
+    }
+    return r.body;
+  }
+
+  /// Crea un modelo (contenedor de instancias) en el espacio de modelos.
+  Future<String> crearModelo({
+    required String user,
+    required String key,
+    required String titulo,
+    required String slug,
+    bool privado = true,
+  }) async {
+    final r = await _client.post(
+      Uri.parse('$_base/models/create/new'),
+      headers: {
+        'Authorization': _basic(user, key),
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'ownerSlug': user,
+        'title': titulo,
+        'slug': slug,
+        'subtitle': titulo,
+        'description': 'MediaBlock $titulo',
+        'isPrivate': privado,
+        'licenseName': 'Apache 2.0',
+      }),
+    ).timeout(_timeout);
+    if (r.statusCode < 200 || r.statusCode >= 300) {
+      throw KaggleHttpError(
+          r.statusCode, 'Kaggle models/create/new (${r.statusCode}): ${r.body}');
+    }
+    return r.body;
+  }
+
+  /// Crea una instancia (variación) del modelo con el archivo subido.
+  Future<String> crearInstanciaModelo({
+    required String user,
+    required String key,
+    required String modelSlug,
+    required String instanciaSlug,
+    required String framework,
+    required String token,
+    String descripcion = '',
+  }) async {
+    final r = await _client.post(
+      Uri.parse('$_base/models/$user/$modelSlug/create/instance'),
+      headers: {
+        'Authorization': _basic(user, key),
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'ownerSlug': user,
+        'modelSlug': modelSlug,
+        'instanceSlug': instanciaSlug,
+        'framework': framework,
+        'licenseName': 'Apache 2.0',
+        'overview': descripcion,
+        'usage': 'MediaBlock',
+        'files': [
+          {'token': token},
+        ],
+      }),
+    ).timeout(_timeout);
+    if (r.statusCode < 200 || r.statusCode >= 300) {
+      throw KaggleHttpError(r.statusCode,
+          'Kaggle models/create/instance (${r.statusCode}): ${r.body}');
+    }
+    return r.body;
+  }
+
+  /// Crea una versión nueva de la instancia del modelo.
+  Future<String> crearVersionModelo({
+    required String user,
+    required String key,
+    required String modelSlug,
+    required String instanciaSlug,
+    required String framework,
+    required String token,
+    required String notas,
+  }) async {
+    final r = await _client.post(
+      Uri.parse('$_base/models/$user/$modelSlug/$framework/'
+          '$instanciaSlug/create/version'),
+      headers: {
+        'Authorization': _basic(user, key),
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'ownerSlug': user,
+        'modelSlug': modelSlug,
+        'instanceSlug': instanciaSlug,
+        'framework': framework,
+        'versionNotes': notas,
+        'files': [
+          {'token': token},
+        ],
+      }),
+    ).timeout(_timeout);
+    if (r.statusCode < 200 || r.statusCode >= 300) {
+      throw KaggleHttpError(r.statusCode,
+          'Kaggle models/create/version (${r.statusCode}): ${r.body}');
     }
     return r.body;
   }
