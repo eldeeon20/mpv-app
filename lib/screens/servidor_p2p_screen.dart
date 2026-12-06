@@ -333,45 +333,19 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         }
       }
       if (guardada.isEmpty) {
-        if (!mounted) return;
-        final confiar = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Servidor nuevo'),
-            content: Text(
-                'Clave pública del servidor:\n$pub\n\n'
-                '¿Confiar y guardarla? Si cambia después, se rechaza.'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('Cancelar')),
-              FilledButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: const Text('Confiar')),
-            ],
-          ),
-        );
-        if (confiar != true) {
-          // Solo el peer: si estamos escuchando, seguimos escuchando.
-          await _p2p.cortarPeer();
-          if (mounted) {
-            setState(() {
-              _conectado = false;
-              _aviso = 'servidor no certificado: peer cortado';
-            });
-          }
-          return;
-        }
-        // Misma identidad: actualiza su URL actual (o la agrega).
+        // TOFU silencioso: la primera vez se confía; si después la clave
+        // cambia, `certificar` la rechaza.
         final servidores = <Map<String, dynamic>>[
           for (final s in Settings.instance.p2pServers)
-            if ('${s['pub'] ?? ''}' == pub)
-              {...s, 'url': clave, 'pin': _pinCtrl.text.trim()}
-            else
-              s,
-          if (!Settings.instance.p2pServers
-              .any((s) => '${s['pub'] ?? ''}' == pub))
-            {'url': clave, 'pin': _pinCtrl.text.trim(), 'pub': pub},
+            if ('${s['pub'] ?? ''}' != pub) s,
+          {
+            'url': clave,
+            'pin': _pinCtrl.text.trim().isNotEmpty
+                ? _pinCtrl.text.trim()
+                : _masterIdCtrl.text.trim(),
+            'acceso': _accesoCtrl.text.trim(),
+            'pub': pub,
+          },
         ];
         Settings.instance.p2pServers = servidores;
         await Settings.instance.save();
