@@ -6,14 +6,15 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
-/// Enchufe WebSocket (TCP) al servidor ciego MediaBlock (Python).
+/// Una conexión WebSocket con un servidor ciego MediaBlock.
 ///
 /// Mismo protocolo que el servidor: texto = JSON de control,
 /// binario = datos. El PIN se manda como primer mensaje.
-/// Sin WebRTC ni UDP: funciona donde solo hay TCP.
-class MediaBlockP2P {
-  MediaBlockP2P._();
-  static final instancia = MediaBlockP2P._();
+class ConexionP2P {
+  ConexionP2P({required this.clave});
+
+  /// Identificador local: URL, `escuchar:<puerto>` o el nombre del server.
+  String clave;
 
   WebSocket? _ws;
   HttpServer? _http;
@@ -21,13 +22,12 @@ class MediaBlockP2P {
   final _estados = StreamController<Map<String, String>>.broadcast();
   String _estado = 'desconectado';
   bool autenticado = false;
-  String nombreServidor = '';
-  String serverPub = '';
-  String serverNpub = '';
-  bool serverCertificado = false;
+  String pub = '';
+  String npub = '';
+  String nombre = '';
+  bool certificado = false;
   Completer<String>? _proof;
 
-  // Respuestas del protocolo que esperan un Future (put/get).
   final _pendientes = <String, Completer<void>>{};
   IOSink? _bajada;
   int _bajadaFalta = -1;
@@ -37,7 +37,7 @@ class MediaBlockP2P {
   Stream<Map<String, String>> get estados => _estados.stream;
   Map<String, String> get estadosActuales => {
         'ws': _estado,
-        if (nombreServidor.isNotEmpty) 'server': nombreServidor,
+        if (nombre.isNotEmpty) 'server': nombre,
       };
   bool get conectado => _ws != null;
 
@@ -46,7 +46,6 @@ class MediaBlockP2P {
     if (!_estados.isClosed) _estados.add(estadosActuales);
   }
 
-  /// Se conecta a `ws://host:puerto/ws`.
   Future<void> conectar(String url) async {
     await cerrar();
     _emitir('conectando');
@@ -54,9 +53,7 @@ class MediaBlockP2P {
     _escucharSocket(ws);
   }
 
-  /// Modo inverso: la app escucha en [puerto] y el servidor (VM) se
-  /// conecta acá en `/ws`. Sirve cuando el servidor solo tiene salida.
-  /// Devuelve el puerto real.
+  /// Modo inverso: escucha en [puerto] y el servidor se conecta en `/ws`.
   Future<int> escuchar(int puerto) async {
     await cerrar();
     final server = await HttpServer.bind(InternetAddress.anyIPv4, puerto);
@@ -69,16 +66,13 @@ class MediaBlockP2P {
         await req.response.close();
         return;
       }
-      final ws = await WebSocketTransformer.upgrade(req);
-      _escucharSocket(ws);
+      _escucharSocket(await WebSocketTransformer.upgrade(req));
     });
     return server.port;
   }
 
   void _escucharSocket(WebSocket ws) {
     _ws = ws;
-    // Ping periódico: mantiene vivo el TCP y detecta un peer muerto
-    // (sin esto la conexión queda "abierta" pero no responde).
     ws.pingInterval = const Duration(seconds: 20);
     _emitir('conectado');
     ws.listen(
@@ -92,10 +86,9 @@ class MediaBlockP2P {
           final json = jsonDecode(texto) as Map<String, dynamic>;
           final op = '${json['op'] ?? ''}';
           if (op == 'hello') {
-            serverPub = '${json['pub'] ?? ''}';
-            serverNpub = '${json['npub'] ?? serverNpub}';
-            nombreServidor = '${json['server'] ?? nombreServidor}';
-            // Avisa a la UI sin cambiar el estado del socket.
+            pub = '${json['pub'] ?? ''}';
+            npub = '${json['npub'] ?? npub}';
+            nombre = '${json['server'] ?? nombre}';
             if (!_estados.isClosed) _estados.add(estadosActuales);
           }
           if (op == 'proof') {
@@ -107,15 +100,14 @@ class MediaBlockP2P {
             _bajadaFalta = (json['length'] as num?)?.toInt() ?? 0;
             if (_bajadaFalta == 0) _terminarBajada();
           }
-          final pendiente = _pendientes.remove(op);
-          pendiente?.complete();
+          _pendientes.remove(op)?.complete();
         } catch (_) {}
         _mensajes.add(texto);
       },
       onDone: () {
         _ws = null;
         autenticado = false;
-        serverCertificado = false;
+        certificado = false;
         if (_bajadaFin != null && !_bajadaFin!.isCompleted) {
           _bajadaFin!.completeError(StateError('conexión cerrada'));
         }
@@ -155,16 +147,15 @@ class MediaBlockP2P {
   /// Autentica al server: le pide firmar un nonce y verifica la firma
   /// Ed25519 contra la clave fijada ([pubEsperada]). Devuelve su pub.
   Future<String> certificar({String? pubEsperada}) async {
-    // En modo escuchar el hello llega cuando la VM se conecta.
-    for (var i = 0; i < 50 && serverPub.isEmpty; i++) {
+    for (var i = 0; i < 50 && pub.isEmpty; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    if (serverPub.isEmpty) {
+    if (pub.isEmpty) {
       throw StateError('el server no anunció su clave pública');
     }
     if (pubEsperada != null &&
         pubEsperada.isNotEmpty &&
-        pubEsperada != serverPub) {
+        pubEsperada != pub) {
       throw StateError('la clave del server cambió (posible suplantación)');
     }
     final rnd = Random.secure();
@@ -184,13 +175,13 @@ class MediaBlockP2P {
     final firma = Signature(
       hexBytes(sigHex),
       publicKey:
-          SimplePublicKey(hexBytes(serverPub), type: KeyPairType.ed25519),
+          SimplePublicKey(hexBytes(pub), type: KeyPairType.ed25519),
     );
     if (!await Ed25519().verify(nonce, signature: firma)) {
       throw StateError('la firma del server no es válida');
     }
-    serverCertificado = true;
-    return serverPub;
+    certificado = true;
+    return pub;
   }
 
   void enviar(Map<String, Object?> comando) {
@@ -201,8 +192,7 @@ class MediaBlockP2P {
     _ws?.add(datos);
   }
 
-  /// Sube un archivo con el protocolo put (nombre remoto + contenido
-  /// en streaming). Espera put_ready y put_ok del servidor.
+  /// Sube un archivo con el protocolo put (streaming).
   Future<void> subirArchivo(String nombre, File archivo) async {
     final tam = await archivo.length();
     final listo = Completer<void>();
@@ -219,7 +209,6 @@ class MediaBlockP2P {
   }
 
   /// Baja [largo] bytes desde [inicio] del archivo remoto a [destino].
-  /// largo null = hasta el final (lo decide el servidor).
   Future<void> bajarArchivo(String nombre, File destino,
       {int inicio = 0, int? largo}) async {
     final listo = Completer<void>();
@@ -257,4 +246,75 @@ class MediaBlockP2P {
     unawaited(_mensajes.close());
     unawaited(_estados.close());
   }
+}
+
+/// Pool de conexiones al servidor ciego MediaBlock: varias a la vez con
+/// una "activa" (la que usan la pantalla y las subidas).
+class MediaBlockP2P {
+  MediaBlockP2P._();
+  static final instancia = MediaBlockP2P._();
+
+  final Map<String, ConexionP2P> conexiones = {};
+  String? activaId;
+  final _estados = StreamController<Map<String, String>>.broadcast();
+  final _mensajes = StreamController<dynamic>.broadcast();
+
+  ConexionP2P? get activa => activaId == null ? null : conexiones[activaId];
+
+  /// Crea (o reusa) la conexión para [clave] y la deja activa.
+  ConexionP2P usar(String clave) {
+    final c = conexiones.putIfAbsent(clave, () {
+      final nueva = ConexionP2P(clave: clave);
+      nueva.estados.listen((e) {
+        if (!_estados.isClosed) _estados.add(e);
+      });
+      nueva.mensajes.listen((m) {
+        if (!_mensajes.isClosed) _mensajes.add(m);
+      });
+      return nueva;
+    });
+    activaId = clave;
+    return c;
+  }
+
+  Future<ConexionP2P> conectar(String url) async {
+    final c = usar(url.trim());
+    await c.conectar(url);
+    return c;
+  }
+
+  Future<ConexionP2P> escuchar(int puerto) async {
+    final c = usar('escuchar:$puerto');
+    await c.escuchar(puerto);
+    return c;
+  }
+
+  Future<void> cerrar() => activa?.cerrar() ?? Future.value();
+
+  Future<void> cerrarConexion(String clave) async {
+    await conexiones[clave]?.cerrar();
+  }
+
+  Stream<Map<String, String>> get estados => _estados.stream;
+  Map<String, String> get estadosActuales =>
+      activa?.estadosActuales ?? {'ws': 'desconectado'};
+  Stream<dynamic> get mensajes => _mensajes.stream;
+  bool get conectado => activa?.conectado ?? false;
+  bool get autenticado => activa?.autenticado ?? false;
+  set autenticado(bool v) => activa?.autenticado = v;
+  String get serverPub => activa?.pub ?? '';
+  String get serverNpub => activa?.npub ?? '';
+  bool get serverCertificado => activa?.certificado ?? false;
+  String get nombreServidor => activa?.nombre ?? '';
+  set nombreServidor(String v) => activa?.nombre = v;
+
+  void enviar(Map<String, Object?> comando) => activa?.enviar(comando);
+  void enviarBinario(Uint8List datos) => activa?.enviarBinario(datos);
+  Future<String> certificar({String? pubEsperada}) =>
+      activa!.certificar(pubEsperada: pubEsperada);
+  Future<void> subirArchivo(String nombre, File archivo) =>
+      activa!.subirArchivo(nombre, archivo);
+  Future<void> bajarArchivo(String nombre, File destino,
+          {int inicio = 0, int? largo}) =>
+      activa!.bajarArchivo(nombre, destino, inicio: inicio, largo: largo);
 }

@@ -1012,6 +1012,36 @@ extension HfFlujosExt on _MediaBlockScreenState {
   /// registra como destino `p2p_server` en el índice.
   Future<void> _subirMoldeP2PDesdeNube(String nombre) async {
     final p2p = MediaBlockP2P.instancia;
+    // Varias conexiones: elegir a cuál mandar.
+    if (p2p.conexiones.length > 1) {
+      final elegida = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Enviar a qué servidor'),
+          content: SizedBox(
+            width: 420,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final c in p2p.conexiones.values)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(c.conectado
+                        ? Icons.link_rounded
+                        : Icons.link_off_rounded),
+                    title: Text(c.nombre.isNotEmpty ? c.nombre : c.clave),
+                    subtitle: Text(
+                        c.autenticado ? 'autenticado' : 'sin autenticar'),
+                    onTap: () => Navigator.pop(ctx, c.clave),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (elegida == null) return;
+      p2p.activaId = elegida;
+    }
     if (!p2p.autenticado) {
       _add(p2p.conectado
           ? '✗ servidor conectado pero sin PIN: entrá a Mi servidor de '

@@ -513,6 +513,51 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                 visualDensity: VisualDensity.compact,
               ),
         ]),
+        if (_p2p.conexiones.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          const Text('Conexiones',
+              style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          for (final c in _p2p.conexiones.values)
+            Card(
+              margin: const EdgeInsets.symmetric(vertical: 3),
+              child: ListTile(
+                dense: true,
+                leading: Icon(
+                    c.conectado
+                        ? Icons.link_rounded
+                        : Icons.link_off_rounded,
+                    color: c.conectado ? Colors.green : Colors.grey),
+                title: Text(c.nombre.isNotEmpty ? c.nombre : c.clave,
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                    '${c.estadosActuales['ws'] ?? ''}'
+                    '${c.autenticado ? ' · autenticado' : ''}',
+                    style: const TextStyle(fontSize: 11)),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (_p2p.activaId != c.clave)
+                    IconButton(
+                      tooltip: 'Usar esta conexión',
+                      icon: const Icon(Icons.check_circle_outline_rounded),
+                      onPressed: () => setState(() {
+                        _p2p.activaId = c.clave;
+                        _conectado = c.conectado;
+                        _autenticado = c.autenticado;
+                        _estados = c.estadosActuales;
+                      }),
+                    ),
+                  IconButton(
+                    tooltip: 'Desconectar',
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () async {
+                      await _p2p.cerrarConexion(c.clave);
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ]),
+              ),
+            ),
+        ],
         const SizedBox(height: 12),
         if (!_conectado) ...[
           if (_servidores.isNotEmpty) ...[
