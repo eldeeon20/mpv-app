@@ -111,6 +111,11 @@ class Indice {
     db.execute('CREATE TABLE IF NOT EXISTS kaggle_subidos('
         'molde TEXT PRIMARY KEY, slug TEXT NOT NULL, espacio TEXT, '
         'updated_at INTEGER);');
+    // Servidores del enchufe P2P: URL + passes para reconectar solo al
+    // reiniciar. index.db ya va cifrado con la pass del índice.
+    db.execute('CREATE TABLE IF NOT EXISTS p2p_servers('
+        'nombre TEXT PRIMARY KEY, url TEXT NOT NULL, master TEXT, '
+        'acceso TEXT, pub TEXT, updated_at INTEGER);');
     final kaggleCols = {
       for (final row in db.select('PRAGMA table_info(kaggle_subidos);'))
         '${row['name']}': true,
@@ -1171,6 +1176,60 @@ class Indice {
         username: '${viejo.first['username'] ?? ''}',
         key: '${viejo.first['key'] ?? ''}',
       );
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  /// Guarda (o pisa) un servidor P2P para reconectar y autenticar solo.
+  static Future<void> guardarServidorP2P({
+    required String pass,
+    required String nombre,
+    required String url,
+    required String master,
+    required String acceso,
+    String pub = '',
+  }) async {
+    final caja = await _caja(pass);
+    try {
+      caja.db.execute(
+        'INSERT OR REPLACE INTO p2p_servers'
+        '(nombre, url, master, acceso, pub, updated_at) '
+        'VALUES (?, ?, ?, ?, ?, ?);',
+        [
+          nombre,
+          url,
+          master,
+          acceso,
+          pub,
+          DateTime.now().millisecondsSinceEpoch,
+        ],
+      );
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  static Future<List<Map<String, Object?>>> servidoresP2P(
+      String pass) async {
+    final caja = await _caja(pass);
+    try {
+      return caja.db.select(
+          'SELECT nombre, url, master, acceso, pub FROM p2p_servers '
+          'ORDER BY nombre;');
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  static Future<void> quitarServidorP2P({
+    required String pass,
+    required String nombre,
+  }) async {
+    final caja = await _caja(pass);
+    try {
+      caja.db.execute(
+          'DELETE FROM p2p_servers WHERE nombre = ?;', [nombre]);
     } finally {
       caja.cerrar();
     }

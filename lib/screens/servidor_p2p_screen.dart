@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../app/paleta.dart';
+import '../modo_sql/indice/indice.dart';
 import '../services/identidad_p2p.dart';
 import '../services/mediablock_p2p.dart';
 import '../services/settings.dart';
@@ -27,6 +28,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _puertoCtrl = TextEditingController(text: '9999');
   final _pinCtrl = TextEditingController();
   final _accesoCtrl = TextEditingController();
+  final _passIndiceCtrl = TextEditingController();
   final _nombreCtrl = TextEditingController();
   List<Map<String, dynamic>> _servidores = [];
   bool _anunciando = false;
@@ -85,6 +87,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _puertoCtrl.dispose();
     _pinCtrl.dispose();
     _accesoCtrl.dispose();
+    _passIndiceCtrl.dispose();
     _nombreCtrl.dispose();
     super.dispose();
   }
@@ -295,6 +298,65 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     }
   }
 
+  /// Guarda URL + passes + nombre en index.db para reconectar solo.
+  Future<void> _guardarEnIndice() async {
+    final pass = _passIndiceCtrl.text.trim();
+    if (pass.isEmpty) {
+      setState(() => _aviso = 'poné la pass del índice');
+      return;
+    }
+    try {
+      final nombre =
+          _serverName.isNotEmpty ? _serverName : _urlCtrl.text.trim();
+      if (nombre.isEmpty || _urlCtrl.text.trim().isEmpty) {
+        throw StateError('faltan servidor o URL');
+      }
+      await Indice.guardarServidorP2P(
+        pass: pass,
+        nombre: nombre,
+        url: _urlCtrl.text.trim(),
+        master: _pinCtrl.text.trim(),
+        acceso: _accesoCtrl.text.trim(),
+        pub: _p2p.serverPub,
+      );
+      if (mounted) setState(() => _aviso = 'guardado en índice: $nombre');
+    } catch (e) {
+      if (mounted) setState(() => _aviso = 'ERROR índice: $e');
+    }
+  }
+
+  /// Carga los servidores guardados en index.db.
+  Future<void> _cargarDelIndice() async {
+    final pass = _passIndiceCtrl.text.trim();
+    if (pass.isEmpty) {
+      setState(() => _aviso = 'poné la pass del índice');
+      return;
+    }
+    try {
+      final filas = await Indice.servidoresP2P(pass);
+      final servidores = [
+        for (final f in filas)
+          {
+            'url': '${f['url']}',
+            'pin': '${f['master'] ?? ''}',
+            'acceso': '${f['acceso'] ?? ''}',
+            'pub': '${f['pub'] ?? ''}',
+            'nombre': '${f['nombre']}',
+          },
+        ..._servidores.where(
+            (s) => !filas.any((f) => '${f['url']}' == s['url'])),
+      ];
+      if (mounted) {
+        setState(() {
+          _servidores = servidores;
+          _aviso = '${filas.length} servidor(es) cargados del índice';
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _aviso = 'ERROR índice: $e');
+    }
+  }
+
   Future<void> _revocarServidor() async {
     final i = _servidorSel;
     if (i == null || i >= _servidores.length) return;
@@ -458,6 +520,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                       _servidorSel = i;
                       _urlCtrl.text = '${_servidores[i]['url']}';
                       _pinCtrl.text = '${_servidores[i]['pin'] ?? ''}';
+                      _accesoCtrl.text = '${_servidores[i]['acceso'] ?? ''}';
                     });
                   },
                 ),
@@ -470,6 +533,31 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
             ]),
             const SizedBox(height: 6),
           ],
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _passIndiceCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Pass del índice (guardar servidores)',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: 'Guardar este servidor en índice',
+              onPressed: _guardarEnIndice,
+              icon: const Icon(Icons.save_rounded),
+            ),
+            IconButton.filledTonal(
+              tooltip: 'Cargar servidores del índice',
+              onPressed: _cargarDelIndice,
+              icon: const Icon(Icons.restore_rounded),
+            ),
+          ]),
+          const SizedBox(height: 6),
           const Text('Conectar a una URL (la app inicia):',
               style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
