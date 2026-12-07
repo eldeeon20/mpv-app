@@ -296,10 +296,28 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   /// Guarda URL + PIN para reconectar rápido.
   Future<void> _guardarServidor() async {
     final url = _urlCtrl.text.trim();
-    if (url.isEmpty) return;
-    final servidores = [
-      ...Settings.instance.p2pServers.where((s) => s['url'] != url),
-      {'url': url, 'pin': _pinCtrl.text.trim()},
+    final pub = _p2p.serverPub;
+    // La identidad es la pub: la URL es solo la última dirección vista.
+    final servidores = <Map<String, dynamic>>[
+      for (final s in Settings.instance.p2pServers)
+        if (pub.isNotEmpty && '${s['pub'] ?? ''}' == pub)
+          {
+            ...s,
+            'url': url,
+            'pin': _pinCtrl.text.trim(),
+            'acceso': _accesoCtrl.text.trim(),
+          }
+        else
+          s,
+      if (pub.isEmpty ||
+          !Settings.instance.p2pServers
+              .any((s) => '${s['pub'] ?? ''}' == pub))
+        {
+          'url': url,
+          'pin': _pinCtrl.text.trim(),
+          'acceso': _accesoCtrl.text.trim(),
+          'pub': pub,
+        },
     ];
     Settings.instance.p2pServers = servidores;
     await Settings.instance.save();
@@ -382,7 +400,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     }
   }
 
-  /// Guarda URL + passes + nombre en index.db para reconectar solo.
+  /// Guarda nombre + passes + pub/npub en index.db (la URL no es
+  /// identidad: la IP cambia y se actualiza al reconectar).
   Future<void> _guardarEnIndice() async {
     final pass = _passIndiceCtrl.text.trim();
     if (pass.isEmpty) {
