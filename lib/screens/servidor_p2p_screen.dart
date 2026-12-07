@@ -690,30 +690,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
             ]),
             const SizedBox(height: 6),
           ],
-          Row(children: [
-            Expanded(
-              child: TextField(
-                controller: _passIndiceCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Pass del índice (guardar servidores)',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton.filledTonal(
-              tooltip: 'Guardar este servidor en índice',
-              onPressed: _guardarEnIndice,
-              icon: const Icon(Icons.save_rounded),
-            ),
-            IconButton.filledTonal(
-              tooltip: 'Cargar servidores del índice',
-              onPressed: _cargarDelIndice,
-              icon: const Icon(Icons.restore_rounded),
-            ),
-          ]),
           const SizedBox(height: 6),
           const Text('Conectar a una URL (la app inicia):',
               style: TextStyle(fontWeight: FontWeight.w700)),
