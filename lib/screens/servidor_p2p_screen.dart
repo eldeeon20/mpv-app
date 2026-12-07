@@ -64,7 +64,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final s = _servidores.first;
-        _urlCtrl.text = '${s['url'] ?? ''}';
         _pinCtrl.text = '${s['pin'] ?? ''}';
         _accesoCtrl.text = '${s['acceso'] ?? ''}';
         // La identidad Nostr arranca sola con la master guardada:
@@ -74,7 +73,9 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           _masterIdCtrl.text = master;
           unawaited(_toggleAnuncio(true));
         }
-        unawaited(_conectar());
+        // La URL no es identidad (la IP cambia): escuchamos y el
+        // server se conecta con la dirección que publicó.
+        unawaited(_escuchar());
       });
     }
     _sub = _p2p.mensajes.listen(_alMensaje);
@@ -293,17 +294,15 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     }
   }
 
-  /// Guarda URL + PIN para reconectar rápido.
+  /// Guarda nombre + passes + pub para reconectar (sin URL: la IP cambia).
   Future<void> _guardarServidor() async {
-    final url = _urlCtrl.text.trim();
     final pub = _p2p.serverPub;
-    // La identidad es la pub: la URL es solo la última dirección vista.
+    // La identidad es la pub, no la dirección.
     final servidores = <Map<String, dynamic>>[
       for (final s in Settings.instance.p2pServers)
         if (pub.isNotEmpty && '${s['pub'] ?? ''}' == pub)
           {
             ...s,
-            'url': url,
             'pin': _pinCtrl.text.trim(),
             'acceso': _accesoCtrl.text.trim(),
           }
@@ -313,7 +312,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           !Settings.instance.p2pServers
               .any((s) => '${s['pub'] ?? ''}' == pub))
         {
-          'url': url,
+          'nombre': _serverName,
           'pin': _pinCtrl.text.trim(),
           'acceso': _accesoCtrl.text.trim(),
           'pub': pub,
@@ -357,7 +356,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           for (final s in Settings.instance.p2pServers)
             if ('${s['pub'] ?? ''}' != pub) s,
           {
-            'url': clave,
+            'nombre': nombre,
             'pin': _pinCtrl.text.trim().isNotEmpty
                 ? _pinCtrl.text.trim()
                 : _masterIdCtrl.text.trim(),
@@ -607,14 +606,15 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           const SizedBox(height: 4),
           // Guardados pero sin conexión: se listan igual.
           for (final s in _servidores.where((s) =>
-              !_p2p.conexiones.containsKey('${s['url']}')))
+              !_p2p.conexiones.values.any((c) =>
+                  c.pub.isNotEmpty && c.pub == '${s['pub'] ?? ''}')))
             Card(
               margin: const EdgeInsets.symmetric(vertical: 3),
               child: ListTile(
                 dense: true,
                 leading:
                     const Icon(Icons.cloud_off_rounded, color: Colors.grey),
-                title: Text('${s['nombre'] ?? s['url']}',
+                title: Text('${s['nombre'] ?? s['pub'] ?? 'server'}',
                     maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: const Text('guardado · desconectado',
                     style: TextStyle(fontSize: 11)),
@@ -622,8 +622,10 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                   tooltip: 'Conectar',
                   icon: const Icon(Icons.play_arrow_rounded),
                   onPressed: () {
-                    _urlCtrl.text = '${s['url'] ?? ''}';
-                    _conectar();
+                    _pinCtrl.text = '${s['pin'] ?? ''}';
+                    _accesoCtrl.text = '${s['acceso'] ?? ''}';
+                    // Sin URL: se escucha y el server conecta.
+                    _escuchar();
                   },
                 ),
               ),
@@ -684,7 +686,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                       DropdownMenuItem(
                         value: i,
                         child: Text(
-                            '${_servidores[i]['url']}'
+                            '${('${_servidores[i]['nombre'] ?? ''}').isNotEmpty ? _servidores[i]['nombre'] : _servidores[i]['pub'] ?? 'server'}'
                             '${('${_servidores[i]['pub'] ?? ''}').isEmpty ? '' : ' ✓'}',
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 12)),
@@ -694,7 +696,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                     if (i == null) return;
                     setState(() {
                       _servidorSel = i;
-                      _urlCtrl.text = '${_servidores[i]['url']}';
                       _pinCtrl.text = '${_servidores[i]['pin'] ?? ''}';
                       _accesoCtrl.text = '${_servidores[i]['acceso'] ?? ''}';
                     });
