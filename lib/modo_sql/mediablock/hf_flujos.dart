@@ -1087,10 +1087,17 @@ extension HfFlujosExt on _MediaBlockScreenState {
           token: cuenta.token, owner: cuenta.destino);
     } catch (_) {}
     if (!mounted) return;
+    String fmt(int b) {
+      if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(0)} KB';
+      if (b < 1024 * 1024 * 1024) {
+        return '${(b / (1024 * 1024)).toStringAsFixed(1)} MB';
+      }
+      return '${(b / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+    }
+
     String txt(int usado) {
       final libre = KaggleService.cuotaPorEspacio - usado;
-      return 'usado ${(usado / 1e9).toStringAsFixed(2)} GB · '
-          'libre ${(libre / 1e9).toStringAsFixed(2)} GB';
+      return 'usado ${fmt(usado)} · libre ${fmt(libre)}';
     }
 
     final elegido = await showDialog<String>(
