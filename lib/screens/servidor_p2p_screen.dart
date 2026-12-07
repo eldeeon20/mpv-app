@@ -356,7 +356,13 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           for (final s in Settings.instance.p2pServers)
             if ('${s['pub'] ?? ''}' != pub) s,
           {
-            'nombre': nombre,
+            'nombre': _p2p.nombreServidor.isNotEmpty
+                ? _p2p.nombreServidor
+                : (_serverName.isNotEmpty
+                    ? _serverName
+                    : (_p2p.serverNpub.isNotEmpty
+                        ? _p2p.serverNpub
+                        : 'server')),
             'pin': _pinCtrl.text.trim().isNotEmpty
                 ? _pinCtrl.text.trim()
                 : _masterIdCtrl.text.trim(),
