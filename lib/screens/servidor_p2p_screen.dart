@@ -72,13 +72,18 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     if (_servidores.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        final s = _servidores.first;
-        if (_pinCtrl.text.isEmpty) _pinCtrl.text = '${s['pin'] ?? ''}';
-        if (_accesoCtrl.text.isEmpty) _accesoCtrl.text = '${s['pin'] ?? ''}';
-        final master = '${s['pin'] ?? ''}';
-        if (master.isNotEmpty && !IdentidadP2P.instancia.activo) {
-          unawaited(_toggleAnuncio(true));
+        // Primer guardado CON master (el primero puede no tenerla).
+        Map<String, dynamic>? conPin;
+        for (final x in _servidores) {
+          if ('${x['pin'] ?? ''}'.isNotEmpty) {
+            conPin = x;
+            break;
+          }
         }
+        final elegido = conPin ?? _servidores.first;
+        if (_pinCtrl.text.isEmpty) _pinCtrl.text = '${elegido['pin'] ?? ''}';
+        if (_accesoCtrl.text.isEmpty) _accesoCtrl.text = '${elegido['pin'] ?? ''}';
+        unawaited(_asegurarIdentidad());
         // La URL no es identidad (la IP cambia): escuchamos y el
         // server se conecta con la dirección que publicó.
         if (!_conectado && !_p2p.escuchando) unawaited(_escuchar());
@@ -192,6 +197,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         }
         // Ya autenticado: trae la lista sin que el usuario toque nada.
         _listar();
+        unawaited(_asegurarIdentidad());
       }
       if (m['op'] == 'migrar_log') {
         _p2p.registrar('nube: ${m['linea']}');
@@ -527,6 +533,36 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     }
   }
 
+  /// Arranca la identidad si hay master en algún lado (campo, server por
+  /// pub o cualquier guardado): sin esto Pkarr/Nostr quedan en "—".
+  Future<void> _asegurarIdentidad() async {
+    if (IdentidadP2P.instancia.activo) return;
+    var master = _pinCtrl.text.trim();
+    if (master.isEmpty) {
+      final pub = _p2p.serverPub;
+      if (pub.isNotEmpty) {
+        for (final s in Settings.instance.p2pServers) {
+          if ('${s['pub'] ?? ''}' == pub) {
+            master = '${s['pin'] ?? ''}';
+            break;
+          }
+        }
+      }
+    }
+    if (master.isEmpty) {
+      for (final s in Settings.instance.p2pServers) {
+        final p = '${s['pin'] ?? ''}';
+        if (p.isNotEmpty) {
+          master = p;
+          break;
+        }
+      }
+    }
+    if (master.isEmpty) return;
+    _pinCtrl.text = master;
+    await _toggleAnuncio(true);
+  }
+
   /// Crea/carga claves con la master y publica la IP / escucha DMs.
   Future<void> _toggleAnuncio(bool on) async {
     final master = _pinCtrl.text.trim();
@@ -558,7 +594,14 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       _p2p.registrar('identidad: ${on ? 'OK' : 'detenida'}');
     } catch (e) {
       _p2p.registrar('identidad ERROR: $e');
-      if (mounted) setState(() => _aviso = 'ERROR identidad: $e');
+      if (mounted) {
+        setState(() {
+          _aviso = 'ERROR identidad: $e';
+          _anunciando = IdentidadP2P.instancia.activo;
+          _pkarrPub = IdentidadP2P.instancia.pkarrPub;
+          _npub = IdentidadP2P.instancia.npub;
+        });
+      }
     }
   }
 
@@ -613,6 +656,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       'pin': master,        // master
       'acceso': master,
     });
+    unawaited(_asegurarIdentidad());
   }
 
   /// Guarda la master en cuanto se escribe (sin botón) y la replica al
@@ -1235,26 +1279,35 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
             ),
           ]),
           const SizedBox(height: 10),
-          Row(children: [
-            Expanded(
-              child: TextField(
-                controller: _pinCtrl,
-                obscureText: true,
-                onChanged: (_) => _guardarMasterAuto(),
-                decoration: const InputDecoration(
-                  labelText: 'Master (una sola pass)',
-                  border: OutlineInputBorder(),
-                  isDense: true,
+          if (_autenticado)
+            Row(children: [
+              const Icon(Icons.verified_user_rounded,
+                  color: Colors.green, size: 18),
+              const SizedBox(width: 6),
+              Text('Autenticado',
+                  style: TextStyle(color: Paleta.suave(context))),
+            ])
+          else
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: _pinCtrl,
+                  obscureText: true,
+                  onChanged: (_) => _guardarMasterAuto(),
+                  decoration: const InputDecoration(
+                    labelText: 'Master (una sola pass)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            FilledButton.icon(
-              onPressed: !_p2p.conectado ? null : _autenticar,
-              icon: const Icon(Icons.login_rounded, size: 18),
-              label: const Text('Entrar'),
-            ),
-          ]),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: !_p2p.conectado ? null : _autenticar,
+                icon: const Icon(Icons.login_rounded, size: 18),
+                label: const Text('Entrar'),
+              ),
+            ]),
           const SizedBox(height: 10),
           Card(
             margin: EdgeInsets.zero,
@@ -1268,19 +1321,31 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                       child: Text('Identidad P2P (Pkarr + Nostr)',
                           style: TextStyle(fontWeight: FontWeight.w700)),
                     ),
-                    if (_anunciando)
+                    if (IdentidadP2P.instancia.activo)
                       const Icon(Icons.verified_rounded,
                           color: Colors.green, size: 18),
                   ]),
-                  if (!_anunciando)
+                  if (!IdentidadP2P.instancia.activo)
                     Text(
                         'Sin identidad activa: abrí el índice con su clave '
                         '(la master está adentro).',
                         style: TextStyle(
                             fontSize: 11, color: Paleta.suave(context))),
-                  _publica('Pkarr', _pkarrPub.isEmpty ? '—' : _pkarrPub),
-                  _publica('Nostr', _npub.isEmpty ? '—' : _npub),
-                  if (_anunciando)
+                  _publica(
+                      'Pkarr',
+                      _pkarrPub.isNotEmpty
+                          ? _pkarrPub
+                          : (IdentidadP2P.instancia.pkarrPub.isEmpty
+                              ? '—'
+                              : IdentidadP2P.instancia.pkarrPub)),
+                  _publica(
+                      'Nostr',
+                      _npub.isNotEmpty
+                          ? _npub
+                          : (IdentidadP2P.instancia.npub.isEmpty
+                              ? '—'
+                              : IdentidadP2P.instancia.npub)),
+                  if (IdentidadP2P.instancia.activo)
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(

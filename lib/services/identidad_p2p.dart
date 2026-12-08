@@ -124,15 +124,22 @@ class IdentidadP2P {
   /// Arranca: publica la IP y escucha DMs. [urlActual] devuelve la URL del
   /// WS vigente. Si un DM trae `{"pass": master}`, responde `{"ws": url}`.
   Future<void> iniciar(String master, String Function() urlActual) async {
+    // Las públicas quedan conocidas apenas se descifran las claves.
     await asegurar(master);
+    if (_viva != null) return; // ya corre (índice o pantalla)
     // La IP NO se publica sola: se publica a mano desde la pantalla.
     final cuenta =
         await nostr.gestionCargarCuenta(pin: master, dir: (await _dirNostr()).path);
     final viva = await nostr.gestionNew(nsec: cuenta.nsec);
-    await viva.addRelays(dmRelays: relaysNostr, readRelays: relaysNostr);
-    await viva.subscribe(nSeconds: 0, nLimit: 50);
     _viva = viva;
+    try {
+      await viva.addRelays(dmRelays: relaysNostr, readRelays: relaysNostr);
+      await viva.subscribe(nSeconds: 0, nLimit: 50);
+    } catch (_) {
+      // Sin relays igual quedan las públicas; el poll reintenta.
+    }
 
+    _timerDm?.cancel();
     _timerDm = Timer.periodic(const Duration(seconds: 15),
         (_) => _procesarDms(master, urlActual));
   }
@@ -141,7 +148,12 @@ class IdentidadP2P {
       String master, String Function() urlActual) async {
     final viva = _viva;
     if (viva == null) return;
-    final items = await viva.pollBandeja();
+    List<nostr.BandejaItem> items;
+    try {
+      items = await viva.pollBandeja();
+    } catch (_) {
+      return;
+    }
     // Claves WS fijadas: el hash ata npub del que pregunta + pub del WS
     // + pass master, así no alcanza con conocer la master.
     final pubs = [
