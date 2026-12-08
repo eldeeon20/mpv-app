@@ -201,7 +201,25 @@ extension MoldesCrudExt on _MediaBlockScreenState {
   /// master guardada: el server puede reconectar sin configurar nada.
   Future<void> _identidadDesdeIndice() async {
     try {
-      final filas = await Indice.servidoresP2P(_indiceCtrl.text);
+      final pass = _indiceCtrl.text;
+      var filas = await Indice.servidoresP2P(pass);
+      if (filas.isEmpty) {
+        // El índice manda: si todavía no tenía servers, se pasan una vez
+        // los ya guardados. Después todo se lee de index.db.
+        for (final s in Settings.instance.p2pServers) {
+          final master = '${s['pin'] ?? ''}';
+          if (master.isEmpty) continue;
+          await Indice.guardarServidorP2P(
+            pass: pass,
+            nombre: '${s['nombre'] ?? s['pub'] ?? 'server'}',
+            master: master,
+            acceso: '${s['acceso'] ?? ''}',
+            pub: '${s['pub'] ?? ''}',
+            npub: '${s['npub'] ?? ''}',
+          );
+        }
+        filas = await Indice.servidoresP2P(pass);
+      }
       if (filas.isEmpty) return;
       final master = '${filas.first['master'] ?? ''}';
       if (master.isEmpty || IdentidadP2P.instancia.activo) return;
