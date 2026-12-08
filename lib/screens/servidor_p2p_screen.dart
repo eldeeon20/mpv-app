@@ -18,7 +18,12 @@ import '../services/upnp.dart';
 
 /// Enchufe: conecta por WebRTC con el servidor ciego de bloques.
 class ServidorP2PScreen extends StatefulWidget {
-  const ServidorP2PScreen({super.key});
+  const ServidorP2PScreen({super.key, this.passIndice});
+
+  /// Pass del índice de esta sesión (la pasa quien abre la ventana):
+  /// solo para escribir/leer la master en index.db. No se guarda en
+  /// disco ni en ningún static.
+  final String? passIndice;
 
   @override
   State<ServidorP2PScreen> createState() => _ServidorP2PScreenState();
@@ -32,6 +37,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _accesoCtrl = TextEditingController();
   final _passIndiceCtrl = TextEditingController();
   final _nombreCtrl = TextEditingController();
+  Timer? _guardarTimer;
   List<Map<String, dynamic>> _servidores = [];
   bool _anunciando = false;
   bool _certificando = false;
@@ -75,8 +81,29 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       if (!mounted) return;
       await Settings.instance.load();
       if (!mounted) return;
-      if (Settings.instance.p2pServers.isNotEmpty) {
+      if (_servidores.isEmpty && Settings.instance.p2pServers.isNotEmpty) {
         setState(() => _servidores = [...Settings.instance.p2pServers]);
+      }
+      // El índice manda: si hay pass de esta sesión, la lista sale de ahí.
+      final pass = widget.passIndice;
+      if (pass != null && pass.isNotEmpty) {
+        try {
+          final filas = await Indice.servidoresP2P(pass);
+          if (!mounted) return;
+          if (filas.isNotEmpty) {
+            setState(() => _servidores = [
+                  for (final f in filas)
+                    {
+                      'nombre': '${f['nombre'] ?? ''}',
+                      'pin': '${f['master'] ?? ''}',
+                      'pub': '${f['pub'] ?? ''}',
+                      'npub': '${f['npub'] ?? ''}',
+                    },
+                ]);
+          }
+        } catch (_) {}
+      }
+      if (_servidores.isNotEmpty) {
         // Primer guardado CON master (el primero puede no tenerla).
         Map<String, dynamic>? conPin;
         for (final x in _servidores) {
@@ -121,6 +148,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
 
   @override
   void dispose() {
+    _guardarTimer?.cancel();
     _sub?.cancel();
     _subEstados?.cancel();
     _urlCtrl.dispose();
@@ -655,6 +683,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     // Una sola pass: el server usa la master como acceso por defecto.
     final master = _pinCtrl.text.trim();
     _accesoCtrl.text = master;
+    _guardarTimer?.cancel();
     unawaited(_guardarMasterAuto());
     _p2p.enviar({
       'op': 'auth',
@@ -664,15 +693,24 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     unawaited(_asegurarIdentidad());
   }
 
-  /// Guarda la master en cuanto se escribe (sin botón) y la replica al
-  /// índice en cuanto se desbloquea. Así sobrevive al reinicio.
+  /// Al tipear no se escribe en cada tecla: se espera 800 ms.
+  void _programarGuardadoMaster() {
+    _guardarTimer?.cancel();
+    _guardarTimer = Timer(const Duration(milliseconds: 800), () {
+      unawaited(_guardarMasterAuto());
+    });
+  }
+
+  /// Guarda la master directo en index.db (tabla p2p_servers), sin pasar
+  /// por app.db. Sin pass del índice en esta sesión no persiste.
   Future<void> _guardarMasterAuto() async {
     final master = _pinCtrl.text.trim();
     if (master.isEmpty) return;
     final pub = _p2p.serverPub;
     var hay = false;
+    String? nombreGuardar;
     final servidores = <Map<String, dynamic>>[];
-    for (final s in Settings.instance.p2pServers) {
+    for (final s in _servidores) {
       final spub = '${s['pub'] ?? ''}';
       final esEste = !hay &&
           ((pub.isNotEmpty && spub == pub) ||
@@ -682,11 +720,12 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                   '${s['pin'] ?? ''}' == master));
       if (esEste) {
         hay = true;
+        nombreGuardar = _serverName.isNotEmpty
+            ? _serverName
+            : '${s['nombre'] ?? 'server'}';
         servidores.add({
           ...s,
-          'nombre': _serverName.isNotEmpty
-              ? _serverName
-              : '${s['nombre'] ?? 'server'}',
+          'nombre': nombreGuardar,
           'pin': master,
           if (pub.isNotEmpty) 'pub': pub,
         });
@@ -698,15 +737,30 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       }
     }
     if (!hay) {
+      nombreGuardar = _serverName.isNotEmpty ? _serverName : 'server';
       servidores.add({
-        'nombre': _serverName.isNotEmpty ? _serverName : 'server',
+        'nombre': nombreGuardar,
         'pin': master,
         'pub': pub,
       });
     }
-    Settings.instance.p2pServers = servidores;
-    await Settings.instance.save();
     if (mounted) setState(() => _servidores = servidores);
+    final pass = widget.passIndice;
+    if (pass == null || pass.isEmpty) return;
+    try {
+      await Indice.guardarServidorP2P(
+        pass: pass,
+        nombre: nombreGuardar ?? 'server',
+        master: master,
+        acceso: master,
+        pub: pub,
+        npub: _p2p.serverNpub,
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _aviso = 'ERROR guardando master en indice: $e');
+      }
+    }
   }
 
   void _listar() {
@@ -1298,7 +1352,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                 child: TextField(
                   controller: _pinCtrl,
                   obscureText: true,
-                  onChanged: (_) => _guardarMasterAuto(),
+                  onChanged: (_) => _programarGuardadoMaster(),
                   decoration: const InputDecoration(
                     labelText: 'Master (una sola pass)',
                     border: OutlineInputBorder(),

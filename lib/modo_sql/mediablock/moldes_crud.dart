@@ -234,7 +234,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
             'npub': '${f['npub'] ?? ''}',
           },
       ];
-      unawaited(Settings.instance.save());
+      // Sin save(): la master vive en index.db, no en app.db.
       // WS en escucha automática: el server se conecta solo (sin abrir
       // la ventana ni tocar Escuchar).
       if (!MediaBlockP2P.instancia.escuchando &&
@@ -248,7 +248,14 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           _add('✗ WS escuchar: $e');
         }
       }
-      final master = '${filas.first['master'] ?? ''}';
+      var master = '';
+      for (final f in filas) {
+        final m = '${f['master'] ?? ''}';
+        if (m.isNotEmpty) {
+          master = m;
+          break;
+        }
+      }
       if (master.isEmpty || IdentidadP2P.instancia.activo) return;
       await IdentidadP2P.instancia.iniciar(
           master, () => Settings.instance.p2pUltimaWan);
