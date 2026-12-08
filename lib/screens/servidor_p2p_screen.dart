@@ -1102,7 +1102,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                     Text(
                         'Activá para crear/cargar tus claves con la master de arriba.',
                         style: TextStyle(
-                            fontSize: 11, color: Paleta.suave(context))),
+                            fontSize: 11, color: Paleta.suave(context)))
                   else ...[
                     _publica('Pkarr', _pkarrPub),
                     _publica('Nostr', _npub),
