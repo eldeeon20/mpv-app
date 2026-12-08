@@ -33,6 +33,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   List<Map<String, dynamic>> _servidores = [];
   bool _anunciando = false;
   bool _certificando = false;
+  /// false = lista de servidores conectados; true = menú con todo lo demás.
+  bool _menu = false;
   int? _servidorSel;
   String _pkarrPub = '';
   String _npub = '';
@@ -585,20 +587,103 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     Future<void>.delayed(const Duration(milliseconds: 400), _listar);
   }
 
+  /// Ventana principal: solo los servidores conectados, como moldes.
+  /// Al tocar uno se entra a su menú (archivos, envío, ajustes).
+  Widget _vistaServidores() {
+    final vivas = _p2p.conexiones.values
+        .where((c) => c.conectado || c.autenticado)
+        .toList();
+    return ListView(padding: const EdgeInsets.all(14), children: [
+      Row(children: [
+        const Expanded(
+          child: Text('Servidores conectados',
+              style: TextStyle(fontWeight: FontWeight.w700)),
+        ),
+        Text('${vivas.length}',
+            style: TextStyle(color: Paleta.suave(context))),
+      ]),
+      const SizedBox(height: 8),
+      if (vivas.isEmpty)
+        Card(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(children: [
+              Icon(Icons.dns_outlined, size: 40, color: Paleta.suave(context)),
+              const SizedBox(height: 8),
+              const Text('No hay servidores conectados'),
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                onPressed: () => setState(() => _menu = true),
+                icon: const Icon(Icons.settings_rounded, size: 18),
+                label: const Text('Conectar / ajustes'),
+              ),
+            ]),
+          ),
+        )
+      else
+        for (final c in vivas)
+          Card(
+            margin: const EdgeInsets.symmetric(vertical: 3),
+            child: ListTile(
+              leading: Icon(
+                  c.conectado
+                      ? Icons.dns_rounded
+                      : Icons.hourglass_top_rounded,
+                  color: c.conectado ? Colors.green : Colors.orange),
+              title: Text(c.nombre.isNotEmpty ? c.nombre : c.clave,
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(
+                  '${c.estadosActuales['ws'] ?? ''}'
+                  '${c.autenticado ? ' · autenticado' : ''}',
+                  style: const TextStyle(fontSize: 11)),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () {
+                setState(() {
+                  _p2p.activaId = c.clave;
+                  _conectado = c.conectado;
+                  _autenticado = c.autenticado;
+                  _estados = c.estadosActuales;
+                  _serverName = c.nombre;
+                  _archivos = [];
+                  _menu = true;
+                });
+                if (c.autenticado) _listar();
+              },
+            ),
+          ),
+      if (_aviso != null) ...[
+        const SizedBox(height: 10),
+        Text(_aviso!, style: const TextStyle(color: Colors.red)),
+      ],
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Row(children: [
-          const Expanded(child: Text('Mi servidor de bloques')),
-          Text(
-              '${_estados['ws'] ?? ''}'
-              '${_serverName.isEmpty ? '' : ' · $_serverName'}',
-              style: TextStyle(
-                  fontSize: 11, color: Paleta.suave(context))),
-        ]),
+        leading: _menu
+            ? IconButton(
+                tooltip: 'Volver a servidores',
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => setState(() => _menu = false),
+              )
+            : null,
+        title: Text(_menu
+            ? 'Mi servidor · ${_serverName.isNotEmpty ? _serverName : _estados['ws'] ?? ''}'
+            : 'Mi servidor'),
+        actions: [
+          if (!_menu)
+            IconButton(
+              tooltip: 'Ajustes, conexiones y log',
+              icon: const Icon(Icons.settings_rounded),
+              onPressed: () => setState(() => _menu = true),
+            ),
+        ],
       ),
-      body: ListView(padding: const EdgeInsets.all(14), children: [
+      body: _menu
+          ? ListView(padding: const EdgeInsets.all(14), children: [
         Text(
           'Servidor ciego propio por WebSocket (TCP). No tiene llave: solo '
           'guarda, lista y borra bloques. Se autentica con el PIN del servidor.',
@@ -1014,7 +1099,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           const SizedBox(height: 10),
           Text(_aviso!, style: const TextStyle(color: Colors.red)),
         ],
-      ]),
+      ])
+          : _vistaServidores(),
     );
   }
 }

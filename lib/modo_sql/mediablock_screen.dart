@@ -52,6 +52,7 @@ import '../services/tg_parte_cache.dart';
 import '../services/telegram_mld_manifest_store.dart';
 import '../services/telegram_user_account.dart';
 import 'tool/create_molde_sql.dart';
+import '../screens/servidor_p2p_screen.dart';
 
 part 'mediablock/estado_previas.dart';
 part 'mediablock/escaner_sql.dart';
@@ -901,22 +902,46 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     );
   }
 
+  /// Entrada azul tipo molde que abre la ventana de servidores P2P.
+  Widget _entradaMisServidores() {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 6),
+      color: Colors.blue.withValues(alpha: 0.16),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Colors.blue.withValues(alpha: 0.5)),
+      ),
+      child: ListTile(
+        leading: const Icon(Icons.dns_rounded, color: Colors.lightBlueAccent),
+        title: const Text('Mis servidores',
+            style: TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: const Text('conectados · archivos · ajustes',
+            style: TextStyle(fontSize: 11)),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => const ServidorP2PScreen())),
+      ),
+    );
+  }
+
   Widget _tabCuadricula(List<FichaArchivo> archivos) {
     if (_infoAbierta == null) {
       // Grid y lista también muestran los moldes como carpetas.
-      if (_moldes.isEmpty) {
-        return VacioConMas(
-          texto: 'No hay moldes cargados',
-          boton: 'Crear molde',
-          onMas: () => _tabs.animateTo(2),
-        );
-      }
       return ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          _campoBusquedaMoldes(),
-          const SizedBox(height: 6),
-          _carpetasMoldes(),
+          _entradaMisServidores(),
+          if (_moldes.isEmpty)
+            VacioConMas(
+              texto: 'No hay moldes cargados',
+              boton: 'Crear molde',
+              onMas: () => _tabs.animateTo(2),
+            )
+          else ...[
+            _campoBusquedaMoldes(),
+            const SizedBox(height: 6),
+            _carpetasMoldes(),
+          ],
         ],
       );
     }
@@ -976,19 +1001,21 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   /// Explorador del molde (sus carpetas nativas, se entra y sale).
   Widget _tabLista(List<FichaArchivo> archivos) {
     if (_infoAbierta == null) {
-      if (_moldes.isEmpty) {
-        return VacioConMas(
-          texto: 'No hay moldes cargados',
-          boton: 'Crear molde',
-          onMas: () => _tabs.animateTo(2),
-        );
-      }
       return ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          _campoBusquedaMoldes(),
-          const SizedBox(height: 6),
-          _carpetasMoldes(),
+          _entradaMisServidores(),
+          if (_moldes.isEmpty)
+            VacioConMas(
+              texto: 'No hay moldes cargados',
+              boton: 'Crear molde',
+              onMas: () => _tabs.animateTo(2),
+            )
+          else ...[
+            _campoBusquedaMoldes(),
+            const SizedBox(height: 6),
+            _carpetasMoldes(),
+          ],
         ],
       );
     }
@@ -1107,6 +1134,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
+        _entradaMisServidores(),
         const Text(
           'index.db global (respaldo manual por HF o Telegram Bot)',
           style: TextStyle(fontWeight: FontWeight.bold),
