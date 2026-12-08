@@ -217,7 +217,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           pass: pass,
           nombre: '${s['nombre'] ?? pub.isNotEmpty ? pub : 'server'}',
           master: master,
-          acceso: '${s['acceso'] ?? ''}',
+          acceso: master,
           pub: pub,
           npub: '${s['npub'] ?? ''}',
         );
@@ -230,7 +230,6 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           {
             'nombre': '${f['nombre'] ?? ''}',
             'pin': '${f['master'] ?? ''}',
-            'acceso': '${f['acceso'] ?? ''}',
             'pub': '${f['pub'] ?? ''}',
             'npub': '${f['npub'] ?? ''}',
           },

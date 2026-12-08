@@ -451,8 +451,7 @@ class MediaBlockP2P {
     guardado ??= sinPub;
     final master = '${guardado?['pin'] ?? ''}';
     if (master.isEmpty) return;
-    final accesoPrevio = '${guardado?['acceso'] ?? ''}';
-    final acceso = accesoPrevio.isNotEmpty ? accesoPrevio : master;
+    final acceso = master;
     try {
       final pub = await c.certificar(pubEsperada: '${guardado?['pub'] ?? ''}');
       if ('${guardado?['pub'] ?? ''}'.isEmpty) {
@@ -466,7 +465,6 @@ class MediaBlockP2P {
                     ? '${s['nombre']}'
                     : c.nombre,
                 'pin': master,
-                'acceso': acceso,
                 'pub': pub,
               }
             else

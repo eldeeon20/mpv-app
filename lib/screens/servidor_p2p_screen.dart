@@ -74,7 +74,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         if (!mounted) return;
         final s = _servidores.first;
         if (_pinCtrl.text.isEmpty) _pinCtrl.text = '${s['pin'] ?? ''}';
-        if (_accesoCtrl.text.isEmpty) _accesoCtrl.text = '${s['acceso'] ?? ''}';
+        if (_accesoCtrl.text.isEmpty) _accesoCtrl.text = '${s['pin'] ?? ''}';
         final master = '${s['pin'] ?? ''}';
         if (master.isNotEmpty && !IdentidadP2P.instancia.activo) {
           unawaited(_toggleAnuncio(true));
@@ -173,9 +173,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                   'pin': _pinCtrl.text.trim().isNotEmpty
                       ? _pinCtrl.text.trim()
                       : '${s['pin'] ?? ''}',
-                  'acceso': _accesoCtrl.text.trim().isNotEmpty
-                      ? _accesoCtrl.text.trim()
-                      : '${s['acceso'] ?? ''}',
                 }
               else
                 s,
@@ -353,7 +350,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           {
             ...s,
             'pin': _pinCtrl.text.trim(),
-            'acceso': _accesoCtrl.text.trim(),
           }
         else
           s,
@@ -363,7 +359,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         {
           'nombre': _serverName,
           'pin': _pinCtrl.text.trim(),
-          'acceso': _accesoCtrl.text.trim(),
           'pub': pub,
         },
     ];
@@ -411,10 +406,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         final pinGuardar = _pinCtrl.text.trim().isNotEmpty
             ? _pinCtrl.text.trim()
             : '${previo?['pin'] ?? ''}';
-        final accesoPrevio = '${previo?['acceso'] ?? ''}';
-        final accesoGuardar = _accesoCtrl.text.trim().isNotEmpty
-            ? _accesoCtrl.text.trim()
-            : (accesoPrevio.isNotEmpty ? accesoPrevio : pinGuardar);
         final servidores = <Map<String, dynamic>>[
           for (final s in Settings.instance.p2pServers)
             if ('${s['pub'] ?? ''}' != pub) s,
@@ -427,7 +418,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                         ? _p2p.serverNpub
                         : 'server')),
             'pin': pinGuardar,
-            'acceso': accesoGuardar,
             'pub': pub,
           },
         ];
@@ -506,7 +496,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           {
             'nombre': '${f['nombre']}',
             'pin': '${f['master'] ?? ''}',
-            'acceso': '${f['acceso'] ?? ''}',
             'pub': '${f['pub'] ?? ''}',
             'npub': '${f['npub'] ?? ''}',
           },
@@ -617,12 +606,12 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     setState(() => _esperandoAuth = true);
     // Una sola pass: el server usa la master como acceso por defecto.
     final master = _pinCtrl.text.trim();
-    if (_accesoCtrl.text.trim().isEmpty) _accesoCtrl.text = master;
+    _accesoCtrl.text = master;
     unawaited(_guardarMasterAuto());
     _p2p.enviar({
       'op': 'auth',
       'pin': master,        // master
-      'acceso': _accesoCtrl.text.trim(),
+      'acceso': master,
     });
   }
 
@@ -650,7 +639,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
               ? _serverName
               : '${s['nombre'] ?? 'server'}',
           'pin': master,
-          'acceso': master,
           if (pub.isNotEmpty) 'pub': pub,
         });
       } else if (pub.isEmpty && spub.isEmpty) {
@@ -664,7 +652,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       servidores.add({
         'nombre': _serverName.isNotEmpty ? _serverName : 'server',
         'pin': master,
-        'acceso': master,
         'pub': pub,
       });
     }
