@@ -29,7 +29,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _pinCtrl = TextEditingController();
   final _accesoCtrl = TextEditingController();
   final _passIndiceCtrl = TextEditingController();
-  final _masterIdCtrl = TextEditingController();
   final _nombreCtrl = TextEditingController();
   List<Map<String, dynamic>> _servidores = [];
   bool _anunciando = false;
@@ -70,7 +69,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         // no hay que prenderla ni reescribir la pass.
         final master = '${s['pin'] ?? ''}';
         if (master.isNotEmpty && !_anunciando) {
-          _masterIdCtrl.text = master;
+          _pinCtrl.text = master;
           unawaited(_toggleAnuncio(true));
         }
         // La URL no es identidad (la IP cambia): escuchamos y el
@@ -110,7 +109,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _pinCtrl.dispose();
     _accesoCtrl.dispose();
     _passIndiceCtrl.dispose();
-    _masterIdCtrl.dispose();
     _nombreCtrl.dispose();
     super.dispose();
   }
@@ -363,9 +361,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                     : (_p2p.serverNpub.isNotEmpty
                         ? _p2p.serverNpub
                         : 'server')),
-            'pin': _pinCtrl.text.trim().isNotEmpty
-                ? _pinCtrl.text.trim()
-                : _masterIdCtrl.text.trim(),
+            'pin': _pinCtrl.text.trim(),
             'acceso': _accesoCtrl.text.trim(),
             'pub': pub,
           },
@@ -381,7 +377,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           if ('${s['pub'] ?? ''}' != pub) continue;
           final master = '${s['pin'] ?? ''}'.isNotEmpty
               ? '${s['pin']}'
-              : _masterIdCtrl.text.trim();
+              : _pinCtrl.text.trim();
           // Sin acceso guardado, el server usa la master (su default).
           final acceso = '${s['acceso'] ?? ''}'.isNotEmpty
               ? '${s['acceso']}'
@@ -479,9 +475,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
 
   /// Crea/carga claves con la master y publica la IP / escucha DMs.
   Future<void> _toggleAnuncio(bool on) async {
-    final master = _pinCtrl.text.trim().isNotEmpty
-        ? _pinCtrl.text.trim()
-        : _masterIdCtrl.text.trim();
+    final master = _pinCtrl.text.trim();
     if (master.isEmpty) {
       setState(() => _aviso = 'poné la pass master primero');
       return;
@@ -848,20 +842,10 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                     Switch(value: _anunciando, onChanged: _toggleAnuncio),
                   ]),
                   if (!_anunciando)
-                    TextField(
-                      controller: _masterIdCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Pass master de la identidad',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                    ),
-                  if (_pkarrPub.isEmpty && _npub.isEmpty)
                     Text(
-                        'Activá para crear/cargar tus claves con la pass master.',
+                        'Activá para crear/cargar tus claves con la master de arriba.',
                         style: TextStyle(
-                            fontSize: 11, color: Paleta.suave(context)))
+                            fontSize: 11, color: Paleta.suave(context))),
                   else ...[
                     _publica('Pkarr', _pkarrPub),
                     _publica('Nostr', _npub),
