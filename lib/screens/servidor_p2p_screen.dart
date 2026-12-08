@@ -69,9 +69,14 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _npub = IdentidadP2P.instancia.npub;
     // Con un server guardado: arranca la identidad (Nostr) y, si no hay
     // conexión viva, se queda escuchando. Sin volver a pedir la master.
-    if (_servidores.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+    // Siempre (aunque al abrir todavía no haya lista cargada): espera
+    // Settings y recién ahí decide.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await Settings.instance.load();
+      if (!mounted) return;
+      if (Settings.instance.p2pServers.isNotEmpty) {
+        setState(() => _servidores = [...Settings.instance.p2pServers]);
         // Primer guardado CON master (el primero puede no tenerla).
         Map<String, dynamic>? conPin;
         for (final x in _servidores) {
@@ -84,11 +89,11 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         if (_pinCtrl.text.isEmpty) _pinCtrl.text = '${elegido['pin'] ?? ''}';
         if (_accesoCtrl.text.isEmpty) _accesoCtrl.text = '${elegido['pin'] ?? ''}';
         unawaited(_asegurarIdentidad());
-        // La URL no es identidad (la IP cambia): escuchamos y el
-        // server se conecta con la dirección que publicó.
-        if (!_conectado && !_p2p.escuchando) unawaited(_escuchar());
-      });
-    }
+      }
+      // La URL no es identidad (la IP cambia): escuchamos y el
+      // server se conecta con la dirección que publicó.
+      if (!_conectado && !_p2p.escuchando) unawaited(_escuchar());
+    });
     _sub = _p2p.mensajes.listen(_alMensaje);
     _subEstados = _p2p.estados.listen((e) {
       if (mounted) {
