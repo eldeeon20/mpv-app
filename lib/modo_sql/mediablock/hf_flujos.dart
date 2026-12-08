@@ -1046,10 +1046,9 @@ extension HfFlujosExt on _MediaBlockScreenState {
           '(${(await mld.length()) ~/ 1024} KB)…');
       await p2p.subirArchivo('$hashMld.mld', mld);
       var sqlSize = 0;
-      final dir = await CreateMoldeSql.dirSql() ?? '';
-      final sqlNombre =
-          'm_${nombre.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}.db';
-      final sql = File('$dir/$sqlNombre');
+      // Ruta real del SQL del molde (Download o soporte): no reconstruirla
+      // a mano, o en algunos equipos no se encuentra y no se sube.
+      final sql = File(await CreateMoldeSql.rutaDbPropia(nombre));
       if (await sql.exists()) {
         // Sin hash registrado se calcula del propio .db.
         if (hashSql.isEmpty) {
