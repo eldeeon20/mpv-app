@@ -1087,12 +1087,13 @@ extension HfFlujosExt on _MediaBlockScreenState {
           token: cuenta.token, owner: cuenta.destino);
     } catch (_) {}
     if (!mounted) return;
+    // Decimal (1000), igual que la cuota de Kaggle: 200 GB, no GiB.
     String fmt(int b) {
-      if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(0)} KB';
-      if (b < 1024 * 1024 * 1024) {
-        return '${(b / (1024 * 1024)).toStringAsFixed(1)} MB';
+      if (b < 1000 * 1000) return '${(b / 1000).toStringAsFixed(0)} KB';
+      if (b < 1000 * 1000 * 1000) {
+        return '${(b / (1000 * 1000)).toStringAsFixed(1)} MB';
       }
-      return '${(b / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+      return '${(b / (1000 * 1000 * 1000)).toStringAsFixed(2)} GB';
     }
 
     String txt(int usado) {
