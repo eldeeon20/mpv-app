@@ -5,8 +5,8 @@ npub del server + pub del WebSocket + master.
 
 Uso:
     pip install nostr-sdk
-    python pedir_ws.py --nsec <nsec del server> \\
-        --app-npub <npub de la app> --master <pass master p2p> \\
+    python pedir_ws.py --nsec <nsec del server> \
+        --app-npub <npub de la app> --master <pass master p2p> \
         --hash <hash del server> [--relay wss://...]
 
 El hash lo imprime el servidor al arrancar con --npub.
@@ -31,7 +31,6 @@ async def pedir_ws(nsec: str, app_npub: str, mensaje: str,
             Filter,
             Keys,
             Kind,
-            NostrSigner,
             PublicKey,
             RelayUrl,
             ReqTarget,
@@ -42,28 +41,47 @@ async def pedir_ws(nsec: str, app_npub: str, mensaje: str,
         raise SystemExit("falta nostr-sdk: pip install nostr-sdk") from e
 
     keys = Keys.parse(nsec)
-    try:
-        client = Client(NostrSigner.keys(keys))
-    except AttributeError:
-        # nostr-sdk >= 0.45: Keys es el signer directo.
-        client = Client(keys)
+    # 0.45: el Client no lleva signer; se lo pasa a cada operación.
+    client = Client()
+    ok, fallaron = [], []
     for relay in relays:
-        await client.add_relay(RelayUrl.parse(relay))
+        try:
+            salida = await client.add_relay(RelayUrl.parse(relay))
+            if getattr(salida, "failed", None):
+                fallaron.append(f"{relay}: {salida.failed}")
+            else:
+                ok.append(relay)
+        except Exception as e:
+            fallaron.append(f"{relay}: {e}")
     await client.connect()
+    print(f"relays ok: {', '.join(ok) or '-'}", flush=True)
+    if fallaron:
+        print(f"relays fallaron: {'; '.join(fallaron)}", flush=True)
 
     app = PublicKey.parse(app_npub)
-    wrap = nip17_make_private_msg(keys, app, mensaje)
-    await client.send_event(wrap)
+    await client.send_event(nip17_make_private_msg(keys, app, mensaje))
     print("pedido enviado, esperando respuesta...", flush=True)
 
-    filtro = Filter().kind(Kind(1059)).limit(50)  # gift wrap de NIP-17
+    # El gift wrap trae la pub del destinatario: filtrar por la mía.
+    filtro = Filter().kind(Kind(1059)).pubkey(keys.public_key()).limit(50)
     fin = time.time() + espera
+    ultimo_envio = time.time()
     while time.time() < fin:
-        eventos = await client.fetch_events(
-            ReqTarget.auto([filtro]), timedelta(seconds=10))
+        # Reenvío cada 15 s: el mensaje pudo perderse en un relay.
+        if time.time() - ultimo_envio >= 15:
+            await client.send_event(nip17_make_private_msg(keys, app, mensaje))
+            print("pedido reenviado (15 s)", flush=True)
+            ultimo_envio = time.time()
+        try:
+            eventos = await client.fetch_events(
+                ReqTarget.auto([filtro]), timedelta(seconds=10))
+        except Exception as e:
+            print(f"fetch falló: {e}; reintento", flush=True)
+            await asyncio.sleep(3)
+            continue
         for evento in eventos:
             try:
-                des = await UnwrappedGift.from_gift_wrap(signer, evento)
+                des = await UnwrappedGift.from_gift_wrap_async(keys, evento)
             except Exception:
                 continue  # no es para mí o no descifra
             if des.sender().to_hex() != app.to_hex():

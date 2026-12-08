@@ -63,24 +63,25 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _conectado = _p2p.conectado;
     _autenticado = _p2p.autenticado;
     _estados = _p2p.estadosActuales;
-    // Sin conexión viva: reconecta solo con el primer server guardado
-    // (la URL puede haber cambiado; la identidad se verifica igual).
-    if (!_conectado && _servidores.isNotEmpty) {
+    // La identidad también vive en el proceso: si ya corre, se muestra.
+    _anunciando = IdentidadP2P.instancia.activo;
+    _pkarrPub = IdentidadP2P.instancia.pkarrPub;
+    _npub = IdentidadP2P.instancia.npub;
+    // Con un server guardado: arranca la identidad (Nostr) y, si no hay
+    // conexión viva, se queda escuchando. Sin volver a pedir la master.
+    if (_servidores.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final s = _servidores.first;
-        _pinCtrl.text = '${s['pin'] ?? ''}';
-        _accesoCtrl.text = '${s['acceso'] ?? ''}';
-        // La identidad Nostr arranca sola con la master guardada:
-        // no hay que prenderla ni reescribir la pass.
+        if (_pinCtrl.text.isEmpty) _pinCtrl.text = '${s['pin'] ?? ''}';
+        if (_accesoCtrl.text.isEmpty) _accesoCtrl.text = '${s['acceso'] ?? ''}';
         final master = '${s['pin'] ?? ''}';
-        if (master.isNotEmpty && !_anunciando) {
-          _pinCtrl.text = master;
+        if (master.isNotEmpty && !IdentidadP2P.instancia.activo) {
           unawaited(_toggleAnuncio(true));
         }
         // La URL no es identidad (la IP cambia): escuchamos y el
         // server se conecta con la dirección que publicó.
-        unawaited(_escuchar());
+        if (!_conectado) unawaited(_escuchar());
       });
     }
     _sub = _p2p.mensajes.listen(_alMensaje);
