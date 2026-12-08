@@ -37,6 +37,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   bool _certificando = false;
   /// false = lista de servidores conectados; true = menú con todo lo demás.
   bool _menu = false;
+  /// Moldes del server elegido (sin ajustes).
+  bool _detalle = false;
   int? _servidorSel;
   String _pkarrPub = '';
   String _npub = '';
@@ -795,7 +797,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                   _estados = c.estadosActuales;
                   _serverName = c.nombre;
                   _archivos = [];
-                  _menu = true;
+                  _detalle = true;
+                  _menu = false;
                 });
                 if (c.autenticado) _listar();
               },
@@ -808,31 +811,156 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     ]);
   }
 
+  /// Moldes del server elegido: nada de ajustes acá (eso va en el menú).
+  Widget _vistaDetalle() {
+    return ListView(padding: const EdgeInsets.all(14), children: [
+      Row(children: [
+        Icon(_conectado ? Icons.dns_rounded : Icons.hourglass_top_rounded,
+            color: _conectado ? Colors.green : Colors.orange),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+              _serverName.isNotEmpty ? _serverName : _estados['ws'] ?? '',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis),
+        ),
+        TextButton(onPressed: _desconectar, child: const Text('Desconectar')),
+      ]),
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final e in _estados.entries)
+          if (e.key == 'lan' || e.key == 'wan')
+            ActionChip(
+              avatar: const Icon(Icons.copy_rounded, size: 14),
+              label: Text('${e.key}: ${e.value}',
+                  style: const TextStyle(fontSize: 10)),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _copiar('${e.value}'),
+            )
+          else
+            Chip(
+              label: Text('${e.key}: ${e.value}',
+                  style: const TextStyle(fontSize: 10)),
+              visualDensity: VisualDensity.compact,
+            ),
+      ]),
+      const SizedBox(height: 10),
+      Row(children: [
+        FilledButton.tonalIcon(
+          onPressed: _autenticado ? _listar : null,
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: const Text('Listar moldes'),
+        ),
+        const Spacer(),
+        Text('${_archivos.length} archivo(s)',
+            style: TextStyle(fontSize: 11, color: Paleta.suave(context))),
+      ]),
+      const SizedBox(height: 8),
+      for (final f in _archivos)
+        Card(
+          margin: const EdgeInsets.symmetric(vertical: 3),
+          child: ListTile(
+            dense: true,
+            leading: const Icon(Icons.inventory_2_outlined),
+            title: Text('${f['name']}',
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text('${((f['size'] as num?) ?? 0) ~/ 1024} KB',
+                style: const TextStyle(fontSize: 10)),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(
+                icon: const Icon(Icons.download_rounded, size: 20),
+                tooltip: 'Traer este archivo',
+                onPressed: () => _traerArchivo('${f['name']}'),
+              ),
+              IconButton(
+                icon: const Icon(Icons.delete_outline_rounded,
+                    color: Colors.redAccent, size: 20),
+                tooltip: 'Borrar del servidor',
+                onPressed: () => _borrar('${f['name']}'),
+              ),
+            ]),
+          ),
+        ),
+      const SizedBox(height: 10),
+      TextField(
+        controller: _nombreCtrl,
+        style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+        decoration: const InputDecoration(
+          labelText: 'Nombre remoto (ej. hash.mld)',
+          border: OutlineInputBorder(),
+          isDense: true,
+        ),
+      ),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        FilledButton.tonalIcon(
+          onPressed: _autenticado ? _enviarArchivos : null,
+          icon: const Icon(Icons.upload_file_rounded, size: 18),
+          label: const Text('Enviar archivo(s)'),
+        ),
+        FilledButton.tonalIcon(
+          onPressed: _autenticado ? _traerArchivo : null,
+          icon: const Icon(Icons.download_rounded, size: 18),
+          label: const Text('Traer'),
+        ),
+        FilledButton.tonalIcon(
+          onPressed: _autenticado ? _abrirNube : null,
+          icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+          label: const Text('Nube'),
+        ),
+      ]),
+      if (!_autenticado) ...[
+        const SizedBox(height: 8),
+        Text('Sin autenticar: entrá a ajustes (engranaje) con la master.',
+            style: TextStyle(fontSize: 11, color: Paleta.suave(context))),
+      ],
+      if (_aviso != null) ...[
+        const SizedBox(height: 10),
+        Text(_aviso!, style: const TextStyle(color: Colors.red)),
+      ],
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        leading: _menu
+        leading: (_menu || _detalle)
             ? IconButton(
                 tooltip: 'Volver a servidores',
                 icon: const Icon(Icons.arrow_back_rounded),
-                onPressed: () => setState(() => _menu = false),
+                onPressed: () => setState(() {
+                  _menu = false;
+                  _detalle = false;
+                }),
               )
             : null,
         title: Text(_menu
-            ? 'Mi servidor · ${_serverName.isNotEmpty ? _serverName : _estados['ws'] ?? ''}'
-            : 'Mi servidor'),
+            ? 'Ajustes del servidor'
+            : (_detalle
+                ? 'Server · ${_serverName.isNotEmpty ? _serverName : _estados['ws'] ?? ''}'
+                : 'Mi servidor')),
         actions: [
           if (!_menu)
             IconButton(
               tooltip: 'Ajustes, conexiones y log',
               icon: const Icon(Icons.settings_rounded),
-              onPressed: () => setState(() => _menu = true),
+              onPressed: () => setState(() {
+                _menu = true;
+                _detalle = false;
+              }),
             ),
         ],
       ),
       body: _menu
-          ? ListView(padding: const EdgeInsets.all(14), children: [
+          ? _vistaMenu()
+          : (_detalle ? _vistaDetalle() : _vistaServidores()),
+    );
+  }
+
+  /// Ajustes del servidor: identidad, conexiones, configuración y log.
+  Widget _vistaMenu() {
+    return ListView(padding: const EdgeInsets.all(14), children: [
         Text(
           'Servidor ciego propio por WebSocket (TCP). No tiene llave: solo '
           'guarda, lista y borra bloques. Se autentica con el PIN del servidor.',
@@ -1144,73 +1272,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 10),
-          Row(children: [
-            FilledButton.tonalIcon(
-              onPressed: _autenticado ? _listar : null,
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: const Text('Listar moldes'),
-            ),
-            const Spacer(),
-            Text('${_archivos.length} archivo(s)',
-                style: TextStyle(
-                    fontSize: 11, color: Paleta.suave(context))),
-          ]),
-          const SizedBox(height: 8),
-          for (final f in _archivos)
-            Card(
-              margin: const EdgeInsets.symmetric(vertical: 3),
-              child: ListTile(
-                dense: true,
-                leading: const Icon(Icons.inventory_2_outlined),
-                title: Text('${f['name']}',
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text(
-                    '${((f['size'] as num?) ?? 0) ~/ 1024} KB',
-                    style: const TextStyle(fontSize: 10)),
-                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                  IconButton(
-                    icon: const Icon(Icons.download_rounded, size: 20),
-                    tooltip: 'Traer este archivo',
-                    onPressed: () => _traerArchivo('${f['name']}'),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline_rounded,
-                        color: Colors.redAccent, size: 20),
-                    tooltip: 'Borrar del servidor',
-                    onPressed: () => _borrar('${f['name']}'),
-                  ),
-                ]),
-              ),
-            ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _nombreCtrl,
-            style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-            decoration: const InputDecoration(
-              labelText: 'Nombre remoto (ej. hash.mld)',
-              border: OutlineInputBorder(),
-              isDense: true,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            FilledButton.tonalIcon(
-              onPressed: _autenticado ? _enviarArchivos : null,
-              icon: const Icon(Icons.upload_file_rounded, size: 18),
-              label: const Text('Enviar archivo(s)'),
-            ),
-            FilledButton.tonalIcon(
-              onPressed: _autenticado ? _traerArchivo : null,
-              icon: const Icon(Icons.download_rounded, size: 18),
-              label: const Text('Traer'),
-            ),
-            FilledButton.tonalIcon(
-              onPressed: _autenticado ? _abrirNube : null,
-              icon: const Icon(Icons.cloud_upload_rounded, size: 18),
-              label: const Text('Nube'),
-            ),
-          ]),
         ],
         const SizedBox(height: 14),
         Card(
@@ -1253,8 +1314,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           const SizedBox(height: 10),
           Text(_aviso!, style: const TextStyle(color: Colors.red)),
         ],
-      ])
-          : _vistaServidores(),
-    );
+      ]);
   }
 }
