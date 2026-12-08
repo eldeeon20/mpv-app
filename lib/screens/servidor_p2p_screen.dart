@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import '../app/paleta.dart';
 import '../modo_sql/indice/indice.dart';
 import '../services/identidad_p2p.dart';
 import '../services/mediablock_p2p.dart';
+import '../services/nube_tokens.dart';
 import '../services/settings.dart';
 import '../services/upnp.dart';
 
@@ -181,6 +183,18 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
             const SnackBar(content: Text('PIN correcto: autenticado')));
         // Ya autenticado: trae la lista sin que el usuario toque nada.
         _listar();
+      }
+      if (m['op'] == 'migrar_log') {
+        _p2p.registrar('nube: ${m['linea']}');
+        setState(() => _aviso = 'nube: ${m['linea']}');
+      }
+      if (m['op'] == 'migrar_ok') {
+        _p2p.registrar('nube: migración terminada');
+        setState(() => _aviso = 'nube: migración terminada');
+      }
+      if (m['op'] == 'migrar_error') {
+        _p2p.registrar('nube ERROR: ${m['error']}');
+        setState(() => _aviso = 'nube ERROR: ${m['error']}');
       }
       if (m['files'] is List) {
         setState(() => _archivos = [
@@ -585,6 +599,141 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   void _borrar(String nombre) {
     _p2p.enviar({'op': 'del', 'name': nombre});
     Future<void>.delayed(const Duration(milliseconds: 400), _listar);
+  }
+
+  /// Sube los moldes+SQL del server a HF/Kaggle: los tokens se cifran con
+  /// la master y el server los usa sin que la app baje nada.
+  Future<void> _abrirNube() async {
+    final hfToken = TextEditingController();
+    final hfRepo = TextEditingController();
+    final kOwner = TextEditingController();
+    final kSlug = TextEditingController();
+    final kUser = TextEditingController();
+    final kKey = TextEditingController();
+    var destino = 'hf';
+    var enviando = false;
+    final listo = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Subir moldes del server a la nube'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'hf', label: Text('HF')),
+                  ButtonSegment(value: 'kaggle', label: Text('Kaggle')),
+                ],
+                selected: {destino},
+                onSelectionChanged: (s) => setD(() => destino = s.first),
+              ),
+              const SizedBox(height: 8),
+              if (destino == 'hf') ...[
+                TextField(
+                    controller: hfRepo,
+                    decoration: const InputDecoration(
+                        labelText: 'repo HF (usuario/repo)',
+                        border: OutlineInputBorder(),
+                        isDense: true)),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: hfToken,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                        labelText: 'token HF',
+                        border: OutlineInputBorder(),
+                        isDense: true)),
+              ] else ...[
+                TextField(
+                    controller: kOwner,
+                    decoration: const InputDecoration(
+                        labelText: 'owner Kaggle',
+                        border: OutlineInputBorder(),
+                        isDense: true)),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: kSlug,
+                    decoration: const InputDecoration(
+                        labelText: 'dataset / slug',
+                        border: OutlineInputBorder(),
+                        isDense: true)),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: kUser,
+                    decoration: const InputDecoration(
+                        labelText: 'usuario Kaggle',
+                        border: OutlineInputBorder(),
+                        isDense: true)),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: kKey,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                        labelText: 'token/clave Kaggle',
+                        border: OutlineInputBorder(),
+                        isDense: true)),
+              ],
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancelar')),
+            FilledButton(
+              onPressed: enviando
+                  ? null
+                  : () async {
+                      final master = _pinCtrl.text.trim();
+                      if (master.isEmpty) {
+                        setState(() =>
+                            _aviso = 'poné la master para cifrar los tokens');
+                        return;
+                      }
+                      final tokens = <String, dynamic>{
+                        if (hfToken.text.trim().isNotEmpty)
+                          'hf': hfToken.text.trim(),
+                        if (kUser.text.trim().isNotEmpty)
+                          'kaggle_user': kUser.text.trim(),
+                        if (kKey.text.trim().isNotEmpty)
+                          'kaggle_key': kKey.text.trim(),
+                      };
+                      setD(() => enviando = true);
+                      final blob = await Isolate.run(
+                          () => cifrarTokensNube(master, tokens));
+                      _p2p.enviar({
+                        'op': 'migrar',
+                        'desde': 'local',
+                        'hacia': destino,
+                        'tokens': blob,
+                        if (destino == 'hf') 'hf_repo': hfRepo.text.trim(),
+                        if (destino == 'hf') 'hf_tipo': 'dataset',
+                        if (destino == 'kaggle')
+                          'kaggle_owner': kOwner.text.trim(),
+                        if (destino == 'kaggle')
+                          'kaggle_dataset': kSlug.text.trim(),
+                      });
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    },
+              child: enviando
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('Subir'),
+            ),
+          ],
+        ),
+      ),
+    );
+    hfToken.dispose();
+    hfRepo.dispose();
+    kOwner.dispose();
+    kSlug.dispose();
+    kUser.dispose();
+    kKey.dispose();
+    if (listo == true && mounted) {
+      setState(() => _aviso = 'nube: pedido enviado al server');
+    }
   }
 
   /// Ventana principal: solo los servidores conectados, como moldes.
@@ -1055,6 +1204,11 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
               onPressed: _autenticado ? _traerArchivo : null,
               icon: const Icon(Icons.download_rounded, size: 18),
               label: const Text('Traer'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _autenticado ? _abrirNube : null,
+              icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+              label: const Text('Nube'),
             ),
           ]),
         ],

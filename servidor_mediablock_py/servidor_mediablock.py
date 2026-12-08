@@ -40,6 +40,8 @@ NOMBRE_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
 NOMBRE_RESERVADO = "server_key.hex"
 MAX_INTENTOS_PIN = 5
 TAM_CHUNK = 256 * 1024
+# Conexiones simultáneas que acepta este servidor (la app puede tener más).
+MAX_CONEXIONES = 10
 
 
 def _igual(a: str, b: str) -> bool:
@@ -276,9 +278,52 @@ class Sesion:
         elif op == "del":
             self.almacen.borrar(cmd["name"])
             await self.enviar_json({"ok": True})
+        elif op == "migrar":
+            await self._migrar(cmd)
         else:
             await self.enviar_json(
                 {"ok": False, "error": f"op desconocida: {op}"})
+
+    async def _migrar(self, cmd: dict):
+        """Sube/baja los blobs entre este server y HF/Kaggle.
+
+        Los tokens vienen cifrados con la master (que ya tiene el server);
+        `desde=local` sube directo lo que hay en la carpeta del almacén.
+        """
+        import base64
+        import asyncio
+
+        from migrate import descifrar, migrar
+
+        try:
+            blob = base64.b64decode(str(cmd.get("tokens", "")))
+            tokens = descifrar(self.master, blob)
+        except Exception as e:
+            await self.enviar_json(
+                {"op": "migrar_error", "error": f"tokens: {e}"})
+            return
+        loop = asyncio.get_running_loop()
+
+        def progreso(s: str):
+            asyncio.run_coroutine_threadsafe(
+                self.enviar_json({"op": "migrar_log", "linea": s}), loop)
+
+        try:
+            await asyncio.to_thread(
+                migrar,
+                desde=str(cmd.get("desde", "local")),
+                hacia=str(cmd.get("hacia", "hf")),
+                carpeta=self.almacen.carpeta,
+                tokens=tokens,
+                hf_repo=str(cmd.get("hf_repo", "")),
+                hf_tipo=str(cmd.get("hf_tipo", "dataset")),
+                kaggle_owner=str(cmd.get("kaggle_owner", "")),
+                kaggle_dataset=str(cmd.get("kaggle_dataset", "")),
+                progreso=progreso,
+            )
+            await self.enviar_json({"op": "migrar_ok"})
+        except Exception as e:
+            await self.enviar_json({"op": "migrar_error", "error": str(e)})
 
 
 async def conectar(url: str, almacen: Almacen, master: str,
@@ -313,25 +358,39 @@ async def conectar(url: str, almacen: Almacen, master: str,
 async def servidor(almacen: Almacen, master: str, acceso: str,
                    puerto: int, nombre: str = "server", llave=None,
                    npub: str | None = None):
+    activas: set = set()
+
     async def ws_handler(request):
         ws = web.WebSocketResponse(max_msg_size=0)
         await ws.prepare(request)
-        print("[ws] cliente conectado", flush=True)
-        sesion = Sesion(ws, almacen, master, acceso, nombre, llave)
-        id_pend = leer_id_pendiente()
-        if id_pend:
-            await ws.send_str(json.dumps({"op": "id", "id": id_pend}))
-        await ws.send_str(json.dumps({
-            "op": "hello",
-            "server": nombre,
-            "pub": publica_hex(llave) if llave else "",
-            "npub": npub or "",
-        }))
-        async for msg in ws:
-            await sesion.al_mensaje(msg)
-        if sesion.escritor is not None:
-            sesion.escritor.abortar()
-        print("[ws] cliente desconectado", flush=True)
+        if len(activas) >= MAX_CONEXIONES:
+            await ws.send_str(json.dumps(
+                {"ok": False,
+                 "error": f"máximo de conexiones ({MAX_CONEXIONES})"}))
+            await ws.close()
+            return ws
+        activas.add(ws)
+        print(f"[ws] cliente conectado ({len(activas)}/{MAX_CONEXIONES})",
+              flush=True)
+        try:
+            sesion = Sesion(ws, almacen, master, acceso, nombre, llave)
+            id_pend = leer_id_pendiente()
+            if id_pend:
+                await ws.send_str(json.dumps({"op": "id", "id": id_pend}))
+            await ws.send_str(json.dumps({
+                "op": "hello",
+                "server": nombre,
+                "pub": publica_hex(llave) if llave else "",
+                "npub": npub or "",
+            }))
+            async for msg in ws:
+                await sesion.al_mensaje(msg)
+            if sesion.escritor is not None:
+                sesion.escritor.abortar()
+        finally:
+            activas.discard(ws)
+            print(f"[ws] cliente desconectado ({len(activas)}/{MAX_CONEXIONES})",
+                  flush=True)
         return ws
 
     app = web.Application()

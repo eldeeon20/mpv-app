@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
+import 'notificaciones.dart';
+
 /// Una conexión WebSocket con un servidor ciego MediaBlock.
 ///
 /// Mismo protocolo que el servidor: texto = JSON de control,
@@ -94,6 +96,10 @@ class ConexionP2P {
             npub = '${json['npub'] ?? npub}';
             nombre = '${json['server'] ?? nombre}';
             _log('hello server=$nombre pub=$pub npub=$npub');
+            // Aviso al sistema: entró un servidor (una vez por conexión).
+            unawaited(Notificaciones.mostrar(
+                'Servidor conectado',
+                '$nombre${npub.isEmpty ? '' : ' · $npub'}'));
             if (!_estados.isClosed) _estados.add(estadosActuales);
           }
           if (json['error'] != null) _log('error del server: ${json['error']}');
@@ -294,6 +300,26 @@ class MediaBlockP2P {
 
   final Map<String, ConexionP2P> conexiones = {};
   String? activaId;
+
+  /// Tope de SERVIDORES simultáneos (por pub): varias conexiones al mismo
+  /// server cuentan como uno. El server admite menos: MAX_CONEXIONES en
+  /// servidor_mediablock.py.
+  static const maxServidores = 512;
+
+  /// Servidores distintos conectados (los de pub desconocida cuentan uno).
+  int get servidoresConectados {
+    final pubs = <String>{};
+    var sinPub = 0;
+    for (final c in conexiones.values) {
+      if (c.pub.isEmpty) {
+        sinPub++;
+      } else {
+        pubs.add(c.pub);
+      }
+    }
+    return pubs.length + sinPub;
+  }
+
   final _estados = StreamController<Map<String, String>>.broadcast();
   final _mensajes = StreamController<dynamic>.broadcast();
 
@@ -315,6 +341,26 @@ class MediaBlockP2P {
 
   /// Crea (o reusa) la conexión para [clave] y la deja activa.
   ConexionP2P usar(String clave) {
+    if (!conexiones.containsKey(clave) &&
+        servidoresConectados >= maxServidores) {
+      // Tope de servidores (no de conexiones): se suelta el server más
+      // viejo entero, prefiriendo uno que no tenga otros frentes.
+      String? vieja;
+      for (final k in conexiones.keys) {
+        if (k == activaId) continue;
+        final c = conexiones[k]!;
+        final otrosFrentes = conexiones.values.any((o) =>
+            o != c && c.pub.isNotEmpty && o.pub == c.pub);
+        if (!otrosFrentes) {
+          vieja = k;
+          break;
+        }
+      }
+      vieja ??= conexiones.keys.firstWhere((k) => k != activaId,
+          orElse: () => conexiones.keys.first);
+      final c = conexiones.remove(vieja);
+      if (c != null) unawaited(c.cerrar());
+    }
     final c = conexiones.putIfAbsent(clave, () {
       _registrar('conexión creada: $clave');
       final nueva = ConexionP2P(clave: clave, onLog: _registrar);

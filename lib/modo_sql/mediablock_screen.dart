@@ -552,229 +552,285 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     );
   }
 
-  /// Ajustes: cachés (trozos + previas) + admin clásico abajo.
-  /// (PanelAdmin ya es ListView: va en Expanded, no anidado.)
+  /// Ajustes: ventana con PESTAÑAS. Antes era un scroll larguísimo con
+  /// todo apilado; ahora cada zona va en su pestaña para llegar más
+  /// rápido sin scrollear de punta a punta.
   Widget _tabAdmin() {
     final lista = _entradas.values.toList()
       ..sort((a, b) => '${a['nombre']}'.compareTo('${b['nombre']}'));
+    return DefaultTabController(
+      length: 5,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 8, 4),
+            child: Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Ajustes',
+                        style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4)),
+                    Text('Tema, caché, índice, admin y master',
+                        style: TextStyle(
+                            fontSize: 11, color: Paleta.suave(context))),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Cerrar',
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ]),
+          ),
+          // Sin deslizar: el dedo horizontal ya es de sliders y listas.
+          TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            tabs: const [
+              Tab(text: 'Apariencia'),
+              Tab(text: 'Caché'),
+              Tab(text: 'Índice'),
+              Tab(text: 'Admin'),
+              Tab(text: 'Master'),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                _ajustesApariencia(),
+                _ajustesCache(),
+                _ajustesIndice(),
+                _ajustesAdmin(lista),
+                _ajustesMaster(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Pestaña Apariencia: tema del sistema, claro u oscuro.
+  Widget _ajustesApariencia() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      children: [
+        _seccionTitulo('Apariencia', Icons.palette_outlined),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final (valor, texto, icono) in const [
+            (0, 'Auto', Icons.brightness_auto_rounded),
+            (1, 'Claro', Icons.light_mode_rounded),
+            (2, 'Oscuro', Icons.dark_mode_rounded),
+          ])
+            ChoiceChip(
+              avatar: Icon(icono, size: 16),
+              label: Text(texto),
+              selected: Settings.instance.themeMode == valor,
+              onSelected: (_) => _cambiarTema(valor),
+            ),
+        ]),
+      ],
+    );
+  }
+
+  /// Pestaña Caché: modo, límites por molde/global y uso actual.
+  Widget _ajustesCache() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      children: [
+        _seccionTitulo('Modo de caché', Icons.bolt_rounded),
+        DropdownButton<ModoCache>(
+          value: _modoCache,
+          isExpanded: true,
+          items: const [
+            DropdownMenuItem(
+              value: ModoCache.sql,
+              child: Text('SQL cifrada (predeterminada)'),
+            ),
+            DropdownMenuItem(
+              value: ModoCache.shake,
+              child: Text('SHAKE por bloques'),
+            ),
+          ],
+          onChanged: (modo) {
+            if (modo != null) {
+              unawaited(_seleccionarModoCache(modo));
+            }
+          },
+        ),
+        Text(
+          'Guarda solo los rangos y metadatos solicitados; no '
+          'descarga el .mld completo. Se aplica al desbloquear '
+          'el índice.',
+          style: TextStyle(fontSize: 12, color: Paleta.suave(context)),
+        ),
+        _seccionTitulo('Límites de caché', Icons.tune_rounded),
+        Text('Trozos por molde: ${fmtBytes(_limiteTrozosKb * 1024)} '
+            '(tope: memoria libre ${fmtBytes(_memLibreMb * 1024 * 1024)})'),
+        Slider(
+          min: 1024,
+          max: (_memLibreMb * 1024).toDouble(),
+          divisions: 40,
+          value: _limiteTrozosKb
+              .toDouble()
+              .clamp(1024, (_memLibreMb * 1024).toDouble()),
+          label: fmtBytes(_limiteTrozosKb * 1024),
+          onChanged: (v) {
+            final tope = _memLibreMb * 1024;
+            setState(() => _limiteTrozosKb = v.toInt().clamp(1024, tope));
+            final c = _cache;
+            if (c != null) c.limiteBytes = _limiteTrozosKb * 1024;
+            _guardarAjustes();
+          },
+        ),
+        Text('Partes Telegram en disco: '
+            '${Settings.instance.tgPartesCacheMax} '
+            '(${fmtBytes(Settings.instance.tgPartesCacheMax * 19 * 1024 * 1024)})'),
+        Slider(
+          min: 0,
+          max: 300,
+          divisions: 30,
+          value: Settings.instance.tgPartesCacheMax.toDouble().clamp(0, 300),
+          label: '${Settings.instance.tgPartesCacheMax}',
+          onChanged: (v) async {
+            final n = v.round();
+            setState(() => Settings.instance.tgPartesCacheMax = n);
+            TgParteCache.instance.limitePartes = n;
+            await TgParteCache.instance.evictar(hasta: n);
+            await Settings.instance.save();
+          },
+        ),
+        Text(
+            'Previas por molde: ${fmtBytes(_limitePreviasMb * 1024 * 1024)} '
+            '(libres: miles de previas mínimas)'),
+        Slider(
+          min: 50,
+          max: 8192,
+          divisions: 80,
+          value: _limitePreviasMb.toDouble().clamp(50, 8192),
+          label: fmtBytes(_limitePreviasMb * 1024 * 1024),
+          onChanged: (v) {
+            setState(() => _limitePreviasMb = v.toInt().clamp(50, 8192));
+            final p = _previaCache;
+            if (p != null) {
+              p.limiteBytes = _limitePreviasMb * 1024 * 1024;
+            }
+            _guardarAjustes();
+          },
+        ),
+        Text(
+            'Límite global: ${fmtBytes(_limiteGlobalMb * 1024 * 1024)} '
+            '(evicta lo más viejo entre moldes al pasarlo)'),
+        Slider(
+          min: 100,
+          max: 16384,
+          divisions: 80,
+          value: _limiteGlobalMb.toDouble().clamp(100, 16384),
+          label: fmtBytes(_limiteGlobalMb * 1024 * 1024),
+          onChanged: (v) {
+            setState(() => _limiteGlobalMb = v.toInt().clamp(100, 16384));
+            _guardarAjustes();
+            _chequearGlobal();
+          },
+        ),
+        _seccionTitulo('Uso actual', Icons.storage_rounded),
+        Row(children: [
+          Expanded(
+            child: Text(
+              _cacheTotalStr.isEmpty
+                  ? 'Total caché: sin medir'
+                  : _cacheTotalStr,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Medir ahora',
+            onPressed: () => _medirCache(),
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+          ),
+        ]),
+        Text(_cacheResumen.isEmpty ? 'Sin medición todavía' : _cacheResumen),
+      ],
+    );
+  }
+
+  /// Pestaña Índice: claves, indexar carpeta y rutas SQL extra.
+  Widget _ajustesIndice() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      children: [
+        _seccionTitulo('Índice', Icons.folder_open_rounded),
+        campoTexto(_indiceCtrl, 'clave del ÍNDICE (propia)', oculto: true),
+        const SizedBox(height: 6),
+        campoTexto(_claveCtrl, 'pass para indexar SQL', oculto: true),
+        const SizedBox(height: 8),
+        FilledButton.tonalIcon(
+          onPressed: _indexarCarpeta,
+          icon: const Icon(Icons.folder_open_rounded, size: 18),
+          label: const Text('Indexar carpeta…'),
+        ),
+        _seccionTitulo('SQL a escanear', Icons.search_rounded),
+        const Text('Misma pass de moldes, sin pass por ruta',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        Row(children: [
+          Expanded(
+            child: Text(
+                _sqlRutas.isEmpty
+                    ? 'Sin rutas extra (se escanean temp + carpeta de moldes)'
+                    : '${_sqlRutas.length} ruta(s): ${_sqlRutas.take(2).join(' · ')}${_sqlRutas.length > 2 ? ' …' : ''}',
+                style: const TextStyle(fontSize: 12)),
+          ),
+          TextButton(onPressed: _editarSqlRutas, child: const Text('Editar')),
+        ]),
+      ],
+    );
+  }
+
+  /// Pestaña Admin: rutas de cada molde + modo suave + caché.
+  Widget _ajustesAdmin(List<Map<String, Object?>> lista) {
     return Scrollbar(
       controller: _adminScrollCtrl,
       thumbVisibility: true,
       interactive: true,
-      child: SingleChildScrollView(
+      child: ListView(
         controller: _adminScrollCtrl,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 8, 4),
-              child: Row(children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Ajustes',
-                          style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.4)),
-                      Text('Tema, caché, Kaggle e índice',
-                          style: TextStyle(
-                              fontSize: 11, color: Paleta.suave(context))),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Cerrar',
-                  onPressed: () => Navigator.of(context).maybePop(),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ]),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _seccionTitulo('Apariencia', Icons.palette_outlined),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    for (final (valor, texto, icono) in const [
-                      (0, 'Auto', Icons.brightness_auto_rounded),
-                      (1, 'Claro', Icons.light_mode_rounded),
-                      (2, 'Oscuro', Icons.dark_mode_rounded),
-                    ])
-                      ChoiceChip(
-                        avatar: Icon(icono, size: 16),
-                        label: Text(texto),
-                        selected: Settings.instance.themeMode == valor,
-                        onSelected: (_) => _cambiarTema(valor),
-                      ),
-                  ]),
-                  _seccionTitulo('Caché', Icons.bolt_rounded),
-                  DropdownButton<ModoCache>(
-                    value: _modoCache,
-                    isExpanded: true,
-                    items: const [
-                      DropdownMenuItem(
-                        value: ModoCache.sql,
-                        child: Text('SQL cifrada (predeterminada)'),
-                      ),
-                      DropdownMenuItem(
-                        value: ModoCache.shake,
-                        child: Text('SHAKE por bloques'),
-                      ),
-                    ],
-                    onChanged: (modo) {
-                      if (modo != null) {
-                        unawaited(_seleccionarModoCache(modo));
-                      }
-                    },
-                  ),
-                  Text(
-                    'Guarda solo los rangos y metadatos solicitados; no '
-                    'descarga el .mld completo. Se aplica al desbloquear '
-                    'el índice.',
-                    style:
-                        TextStyle(fontSize: 12, color: Paleta.suave(context)),
-                  ),
-                  _seccionTitulo('Límites de caché', Icons.tune_rounded),
-                  Text('Trozos por molde: ${fmtBytes(_limiteTrozosKb * 1024)} '
-                      '(tope: memoria libre ${fmtBytes(_memLibreMb * 1024 * 1024)})'),
-                  Slider(
-                    min: 1024,
-                    max: (_memLibreMb * 1024).toDouble(),
-                    divisions: 40,
-                    value: _limiteTrozosKb
-                        .toDouble()
-                        .clamp(1024, (_memLibreMb * 1024).toDouble()),
-                    label: fmtBytes(_limiteTrozosKb * 1024),
-                    onChanged: (v) {
-                      final tope = _memLibreMb * 1024;
-                      setState(
-                          () => _limiteTrozosKb = v.toInt().clamp(1024, tope));
-                      final c = _cache;
-                      if (c != null) c.limiteBytes = _limiteTrozosKb * 1024;
-                      _guardarAjustes();
-                    },
-                  ),
-                  Text('Partes Telegram en disco: '
-                      '${Settings.instance.tgPartesCacheMax} '
-                      '(${fmtBytes(Settings.instance.tgPartesCacheMax * 19 * 1024 * 1024)})'),
-                  Slider(
-                    min: 0,
-                    max: 300,
-                    divisions: 30,
-                    value: Settings.instance.tgPartesCacheMax
-                        .toDouble()
-                        .clamp(0, 300),
-                    label: '${Settings.instance.tgPartesCacheMax}',
-                    onChanged: (v) async {
-                      final n = v.round();
-                      setState(() => Settings.instance.tgPartesCacheMax = n);
-                      TgParteCache.instance.limitePartes = n;
-                      await TgParteCache.instance.evictar(hasta: n);
-                      await Settings.instance.save();
-                    },
-                  ),
-                  Text(
-                      'Previas por molde: ${fmtBytes(_limitePreviasMb * 1024 * 1024)} '
-                      '(libres: miles de previas mínimas)'),
-                  Slider(
-                    min: 50,
-                    max: 8192,
-                    divisions: 80,
-                    value: _limitePreviasMb.toDouble().clamp(50, 8192),
-                    label: fmtBytes(_limitePreviasMb * 1024 * 1024),
-                    onChanged: (v) {
-                      setState(
-                          () => _limitePreviasMb = v.toInt().clamp(50, 8192));
-                      final p = _previaCache;
-                      if (p != null) {
-                        p.limiteBytes = _limitePreviasMb * 1024 * 1024;
-                      }
-                      _guardarAjustes();
-                    },
-                  ),
-                  Text(
-                      'Límite global: ${fmtBytes(_limiteGlobalMb * 1024 * 1024)} '
-                      '(evicta lo más viejo entre moldes al pasarlo)'),
-                  Slider(
-                    min: 100,
-                    max: 16384,
-                    divisions: 80,
-                    value: _limiteGlobalMb.toDouble().clamp(100, 16384),
-                    label: fmtBytes(_limiteGlobalMb * 1024 * 1024),
-                    onChanged: (v) {
-                      setState(
-                          () => _limiteGlobalMb = v.toInt().clamp(100, 16384));
-                      _guardarAjustes();
-                      _chequearGlobal();
-                    },
-                  ),
-                  _seccionTitulo('Índice', Icons.folder_open_rounded),
-                  campoTexto(_indiceCtrl, 'clave del ÍNDICE (propia)',
-                      oculto: true),
-                  const SizedBox(height: 6),
-                  campoTexto(_claveCtrl, 'pass para indexar SQL', oculto: true),
-                  const SizedBox(height: 6),
-                  FilledButton.tonalIcon(
-                    onPressed: _indexarCarpeta,
-                    icon: const Icon(Icons.folder_open_rounded, size: 18),
-                    label: const Text('Indexar carpeta…'),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                      'SQL a escanear (misma pass de moldes, sin pass por ruta)',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  Row(children: [
-                    Expanded(
-                      child: Text(
-                          _sqlRutas.isEmpty
-                              ? 'Sin rutas extra (se escanean temp + carpeta de moldes)'
-                              : '${_sqlRutas.length} ruta(s): ${_sqlRutas.take(2).join(' · ')}${_sqlRutas.length > 2 ? ' …' : ''}',
-                          style: const TextStyle(fontSize: 12)),
-                    ),
-                    TextButton(
-                        onPressed: _editarSqlRutas,
-                        child: const Text('Editar')),
-                  ]),
-                  Text(
-                      _cacheTotalStr.isEmpty
-                          ? 'Total caché: sin medir (entrá a Admin para medir)'
-                          : _cacheTotalStr,
-                      style: const TextStyle(fontWeight: FontWeight.bold)),
-                  Text(_cacheResumen.isEmpty
-                      ? 'Sin medición todavía'
-                      : _cacheResumen),
-                  _seccionTitulo('Administración', Icons.admin_panel_settings_outlined),
-                ],
-              ),
-            ),
-            PanelAdmin(
-              entradas: lista,
-              onMover: _moverMolde,
-              onEditarRutas: _editarRutas,
-              cacheBytes: _cacheBytes,
-              cacheResumen: _cacheResumen,
-              cacheLimiteKb: _limiteTrozosKb,
-              onVaciarCache: _vaciarCache,
-              suave: _suave,
-              onSuave: (v) => setState(() {
-                _suave = v;
-                _minis.maxEnVuelo = v ? 2 : 6;
-                // El tope RAM lo pone la memoria libre (suave recorta).
-                _aplicarTopeRam();
-                _minis.limpiar();
-              }),
-              hilosEnUso: _minis.enVuelo,
-              maxHilos: _minis.maxEnVuelo,
-              scrollable: false,
-            ),
-            const SizedBox(height: 8),
-            const PanelMaster(),
-          ],
-        ),
+        children: [
+          PanelAdmin(
+            entradas: lista,
+            onMover: _moverMolde,
+            onEditarRutas: _editarRutas,
+            cacheBytes: _cacheBytes,
+            cacheResumen: _cacheResumen,
+            cacheLimiteKb: _limiteTrozosKb,
+            onVaciarCache: _vaciarCache,
+            suave: _suave,
+            onSuave: (v) => setState(() {
+              _suave = v;
+              _minis.maxEnVuelo = v ? 2 : 6;
+              // El tope RAM lo pone la memoria libre (suave recorta).
+              _aplicarTopeRam();
+              _minis.limpiar();
+            }),
+            hilosEnUso: _minis.enVuelo,
+            maxHilos: _minis.maxEnVuelo,
+            scrollable: false,
+          ),
+        ],
       ),
+    );
+  }
+
+  /// Pestaña Master: anillo de moldes (global_mold.key).
+  Widget _ajustesMaster() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: const [PanelMaster()],
     );
   }
 
@@ -1117,7 +1173,8 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     );
   }
 
-  /// Moldes: clave + recordar + historial + bitácora.
+  /// Moldes: pestañas internas (lista, Telegram, HF/índice y bitácora)
+  /// para no scrollear media pantalla antes de llegar a la lista.
   Widget _tabMoldes() {
     // Buscador por nombre/carpeta (filtra la lista, no toca nada).
     final f = _filtroMoldesCtrl.text.trim().toLowerCase();
@@ -1131,43 +1188,43 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
           ];
     // La selección muerta (molde filtrado/borrado) se limpia sola.
     _selSubir.removeWhere((n) => !_moldes.any((m) => m.nombre == n));
+    return DefaultTabController(
+      length: 4,
+      child: Column(
+        children: [
+          TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            tabs: const [
+              Tab(text: 'Moldes'),
+              Tab(text: 'Telegram'),
+              Tab(text: 'HF / Índice'),
+              Tab(text: 'Bitácora'),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                _moldesLista(vistos),
+                _moldesTelegram(),
+                _moldesHfIndice(),
+                _moldesBitacora(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Pestaña Moldes: servidores + buscador + selección + lista (siempre
+  /// la primera pestaña).
+  Widget _moldesLista(List<MoldeInfo> vistos) {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
         _entradaMisServidores(),
-        const Text(
-          'index.db global (respaldo manual por HF o Telegram Bot)',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          children: [
-            FilledButton.tonalIcon(
-              onPressed:
-                  _telegramBotOcupado ? null : _telegramBotSubirIndice,
-              icon: const Icon(Icons.send_rounded, size: 18),
-              label: const Text('Subir índice a Telegram Bot'),
-            ),
-            FilledButton.tonalIcon(
-              onPressed:
-                  _telegramBotOcupado ? null : _telegramBotRestaurarIndice,
-              icon: const Icon(Icons.restore_rounded, size: 18),
-              label: const Text('Restaurar índice de Telegram Bot'),
-            ),
-            FilledButton.tonalIcon(
-              onPressed: _hfOcupado ? null : _hfBajarIndice,
-              icon: const Icon(Icons.cloud_download_rounded, size: 18),
-              label: const Text('Bajar índice de Hugging Face'),
-            ),
-            FilledButton.tonalIcon(
-              onPressed: _telegramUser.isReady ? _telegramBajarIndice : null,
-              icon: const Icon(Icons.restore_rounded, size: 18),
-              label: const Text('Restaurar desde Mensajes guardados (TDLib)'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
         campoTexto(_filtroMoldesCtrl, 'buscar molde o carpeta…',
             onChanged: (_) {
           if (mounted) setState(() {});
@@ -1245,6 +1302,58 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
             }
           }),
         ),
+      ],
+    );
+  }
+
+  /// Pestaña Telegram: respaldo manual del index.db global.
+  Widget _moldesTelegram() {
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        const Text('index.db global',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        Text(
+          'Respaldo manual por Telegram Bot o TDLib (Mensajes guardados).',
+          style: TextStyle(fontSize: 12, color: Paleta.suave(context)),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: _telegramBotOcupado ? null : _telegramBotSubirIndice,
+              icon: const Icon(Icons.send_rounded, size: 18),
+              label: const Text('Subir índice a Telegram Bot'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed:
+                  _telegramBotOcupado ? null : _telegramBotRestaurarIndice,
+              icon: const Icon(Icons.restore_rounded, size: 18),
+              label: const Text('Restaurar índice de Telegram Bot'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _telegramUser.isReady ? _telegramBajarIndice : null,
+              icon: const Icon(Icons.restore_rounded, size: 18),
+              label: const Text('Restaurar desde Mensajes guardados (TDLib)'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Pestaña HF / Índice: subida a Hugging Face, índice propio y SQL suelta.
+  Widget _moldesHfIndice() {
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        FilledButton.tonalIcon(
+          onPressed: _hfOcupado ? null : _hfBajarIndice,
+          icon: const Icon(Icons.cloud_download_rounded, size: 18),
+          label: const Text('Bajar índice de Hugging Face'),
+        ),
         const Divider(height: 20),
         const Text('Subida a Hugging Face',
             style: TextStyle(fontWeight: FontWeight.bold)),
@@ -1282,6 +1391,9 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
             label: const Text('Subir índice'),
           ),
         ]),
+        const Divider(height: 20),
+        const Text('SQL suelta',
+            style: TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 6),
         campoTexto(_hfSqlCtrl, 'ruta .db suelta para escanear'),
         const SizedBox(height: 6),
@@ -1292,7 +1404,15 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
             label: const Text('Escanear SQL'),
           ),
         ]),
-        const Divider(height: 20),
+      ],
+    );
+  }
+
+  /// Pestaña Bitácora: avisos y errores (copiar / limpiar).
+  Widget _moldesBitacora() {
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
         Row(children: [
           const Text('Bitácora', style: TextStyle(fontWeight: FontWeight.bold)),
           const Spacer(),
