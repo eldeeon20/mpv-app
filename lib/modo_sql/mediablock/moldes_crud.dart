@@ -203,23 +203,26 @@ extension MoldesCrudExt on _MediaBlockScreenState {
     try {
       final pass = _indiceCtrl.text;
       var filas = await Indice.servidoresP2P(pass);
-      if (filas.isEmpty) {
-        // El índice manda: si todavía no tenía servers, se pasan una vez
-        // los ya guardados. Después todo se lee de index.db.
-        for (final s in Settings.instance.p2pServers) {
-          final master = '${s['pin'] ?? ''}';
-          if (master.isEmpty) continue;
-          await Indice.guardarServidorP2P(
-            pass: pass,
-            nombre: '${s['nombre'] ?? s['pub'] ?? 'server'}',
-            master: master,
-            acceso: '${s['acceso'] ?? ''}',
-            pub: '${s['pub'] ?? ''}',
-            npub: '${s['npub'] ?? ''}',
-          );
+      // El índice manda: replica la master de cada server guardado (por
+      // pub) para que sobreviva al reinicio y no haya que volver aponerla.
+      for (final s in Settings.instance.p2pServers) {
+        final master = '${s['pin'] ?? ''}';
+        if (master.isEmpty) continue;
+        final pub = '${s['pub'] ?? ''}';
+        if (filas.any((f) => pub.isNotEmpty && '${f['pub'] ?? ''}' == pub &&
+            '${f['master'] ?? ''}' == master)) {
+          continue;
         }
-        filas = await Indice.servidoresP2P(pass);
+        await Indice.guardarServidorP2P(
+          pass: pass,
+          nombre: '${s['nombre'] ?? pub.isNotEmpty ? pub : 'server'}',
+          master: master,
+          acceso: '${s['acceso'] ?? ''}',
+          pub: pub,
+          npub: '${s['npub'] ?? ''}',
+        );
       }
+      filas = await Indice.servidoresP2P(pass);
       if (filas.isEmpty) return;
       final master = '${filas.first['master'] ?? ''}';
       if (master.isEmpty || IdentidadP2P.instancia.activo) return;

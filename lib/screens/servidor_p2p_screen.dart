@@ -588,11 +588,42 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
 
   void _autenticar() {
     setState(() => _esperandoAuth = true);
+    // Una sola pass: el server usa la master como acceso por defecto.
+    final master = _pinCtrl.text.trim();
+    if (_accesoCtrl.text.trim().isEmpty) _accesoCtrl.text = master;
+    unawaited(_guardarMasterAuto());
     _p2p.enviar({
       'op': 'auth',
-      'pin': _pinCtrl.text.trim(),        // master
-      'acceso': _accesoCtrl.text.trim(),  // pass de esta sesión
+      'pin': master,        // master
+      'acceso': _accesoCtrl.text.trim(),
     });
+  }
+
+  /// Guarda la master en cuanto se escribe (sin botón) y la replica al
+  /// índice en cuanto se desbloquea. Así sobrevive al reinicio.
+  Future<void> _guardarMasterAuto() async {
+    final master = _pinCtrl.text.trim();
+    if (master.isEmpty) return;
+    final pub = _p2p.serverPub;
+    final servidores = <Map<String, dynamic>>[
+      for (final s in Settings.instance.p2pServers)
+        if (pub.isNotEmpty && '${s['pub'] ?? ''}' == pub)
+          {...s, 'pin': master, 'acceso': master}
+        else
+          s,
+      if (pub.isEmpty ||
+          !Settings.instance.p2pServers
+              .any((s) => '${s['pub'] ?? ''}' == pub))
+        {
+          'nombre': _serverName.isNotEmpty ? _serverName : 'server',
+          'pin': master,
+          'acceso': master,
+          'pub': pub,
+        },
+    ];
+    Settings.instance.p2pServers = servidores;
+    await Settings.instance.save();
+    if (mounted) setState(() => _servidores = servidores);
   }
 
   void _listar() {
@@ -1170,48 +1201,26 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
             ),
           ]),
           const SizedBox(height: 10),
-          if (!_autenticado) ...[
-            Row(children: [
-              Expanded(
-                child: TextField(
-                  controller: _pinCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Pass master',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _pinCtrl,
+                obscureText: true,
+                onChanged: (_) => _guardarMasterAuto(),
+                decoration: const InputDecoration(
+                  labelText: 'Master (una sola pass)',
+                  border: OutlineInputBorder(),
+                  isDense: true,
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextField(
-                  controller: _accesoCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Pass de acceso',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-              ),
-            ]),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton(
-                onPressed: !_p2p.conectado ? null : _autenticar,
-                child: const Text('Entrar'),
               ),
             ),
-          ] else
-            Row(children: [
-              const Icon(Icons.verified_user_rounded,
-                  color: Colors.green, size: 18),
-              const SizedBox(width: 6),
-              Text('Autenticado',
-                  style: TextStyle(color: Paleta.suave(context))),
-            ]),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              onPressed: !_p2p.conectado ? null : _autenticar,
+              icon: const Icon(Icons.login_rounded, size: 18),
+              label: const Text('Entrar'),
+            ),
+          ]),
           const SizedBox(height: 10),
           Card(
             margin: EdgeInsets.zero,
@@ -1225,42 +1234,43 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                       child: Text('Identidad P2P (Pkarr + Nostr)',
                           style: TextStyle(fontWeight: FontWeight.w700)),
                     ),
-                    Switch(value: _anunciando, onChanged: _toggleAnuncio),
+                    if (_anunciando)
+                      const Icon(Icons.verified_rounded,
+                          color: Colors.green, size: 18),
                   ]),
                   if (!_anunciando)
                     Text(
-                        'Activá para crear/cargar tus claves con la master de arriba.',
+                        'Sin identidad activa: abrí el índice con su clave '
+                        '(la master está adentro).',
                         style: TextStyle(
-                            fontSize: 11, color: Paleta.suave(context)))
-                  else ...[
-                    _publica('Pkarr', _pkarrPub),
-                    _publica('Nostr', _npub),
-                    if (_anunciando)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: () async {
-                            final url =
-                                _estados['wan'] ?? _estados['lan'] ?? '';
-                            try {
-                              await IdentidadP2P.instancia.publicarIp(
-                                  _pinCtrl.text.trim(), url);
-                              if (mounted) {
-                                setState(() => _aviso =
-                                    'IP publicada en Pkarr: $url');
-                              }
-                            } catch (e) {
-                              if (mounted) {
-                                setState(() =>
-                                    _aviso = 'ERROR Pkarr: $e');
-                              }
+                            fontSize: 11, color: Paleta.suave(context))),
+                  _publica('Pkarr', _pkarrPub.isEmpty ? '—' : _pkarrPub),
+                  _publica('Nostr', _npub.isEmpty ? '—' : _npub),
+                  if (_anunciando)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () async {
+                          final url =
+                              _estados['wan'] ?? _estados['lan'] ?? '';
+                          try {
+                            await IdentidadP2P.instancia.publicarIp(
+                                _pinCtrl.text.trim(), url);
+                            if (mounted) {
+                              setState(() => _aviso =
+                                  'IP publicada en Pkarr: $url');
                             }
-                          },
-                          icon: const Icon(Icons.public_rounded, size: 16),
-                          label: const Text('Publicar IP en Pkarr'),
-                        ),
+                          } catch (e) {
+                            if (mounted) {
+                              setState(() =>
+                                  _aviso = 'ERROR Pkarr: $e');
+                            }
+                          }
+                        },
+                        icon: const Icon(Icons.public_rounded, size: 16),
+                        label: const Text('Publicar IP en Pkarr'),
                       ),
-                  ],
+                    ),
                   if (IdentidadP2P.instancia.ultimoAviso.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
