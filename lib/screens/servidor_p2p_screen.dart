@@ -122,6 +122,27 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         setState(() => _aviso = ok
             ? 'id del DM verificado: conexión acordada'
             : 'id desconocido: se ignora');
+        // El id solo lo tiene el server que acordó el DM con la master:
+        // no hace falta volver a pedirla ni que el usuario toque Entrar.
+        if (ok && !_autenticado) {
+          var master = _pinCtrl.text.trim();
+          var acceso = _accesoCtrl.text.trim();
+          if (master.isEmpty) {
+            final pub = _p2p.serverPub;
+            for (final s in _servidores) {
+              if ('${s['pub'] ?? ''}' == pub) {
+                master = '${s['pin'] ?? ''}';
+                if (acceso.isEmpty) acceso = '${s['acceso'] ?? ''}';
+                break;
+              }
+            }
+          }
+          if (master.isNotEmpty) {
+            _pinCtrl.text = master;
+            if (acceso.isNotEmpty) _accesoCtrl.text = acceso;
+            _autenticar();
+          }
+        }
         return;
       }
       if (m['ok'] == true && _esperandoAuth) {
@@ -156,6 +177,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         });
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('PIN correcto: autenticado')));
+        // Ya autenticado: trae la lista sin que el usuario toque nada.
+        _listar();
       }
       if (m['files'] is List) {
         setState(() => _archivos = [
