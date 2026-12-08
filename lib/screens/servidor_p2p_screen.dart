@@ -60,7 +60,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _servidores = [...Settings.instance.p2pServers];
     // La conexión vive en el singleton del proceso: al volver a esta
     // pantalla se restaura, no se muestra "desconectado" ni se cierra.
-    _conectado = _p2p.conectado;
+    _conectado = _p2p.conectado || _p2p.escuchando;
     _autenticado = _p2p.autenticado;
     _estados = _p2p.estadosActuales;
     // La identidad también vive en el proceso: si ya corre, se muestra.
@@ -81,7 +81,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         }
         // La URL no es identidad (la IP cambia): escuchamos y el
         // server se conecta con la dirección que publicó.
-        if (!_conectado) unawaited(_escuchar());
+        if (!_conectado && !_p2p.escuchando) unawaited(_escuchar());
       });
     }
     _sub = _p2p.mensajes.listen(_alMensaje);
@@ -94,6 +94,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           if (_p2p.nombreServidor.isNotEmpty) {
             _serverName = _p2p.nombreServidor;
           }
+          _conectado = _p2p.conectado || _p2p.escuchando;
+          _autenticado = _p2p.autenticado;
         });
       }
       // Al conectarse el peer, se certifica la identidad del server.
@@ -152,14 +154,15 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         }
         return;
       }
-      if (m['ok'] == true && _esperandoAuth) {
+      if (m['ok'] == true) {
+        final eraEsperando = _esperandoAuth;
         _p2p.autenticado = true;
         if (m['server'] != null) {
           _serverName = '${m['server']}';
           _p2p.nombreServidor = _serverName;
         }
         // Recordar master/acceso de esta conexión: la próxima reconecta
-        // sola, sin volver a pedirlas.
+        // sola, sin volver a pedirlas. (Sin pisar lo guardado con vacío.)
         final pub = _p2p.serverPub;
         if (pub.isNotEmpty) {
           final servidores = <Map<String, dynamic>>[
@@ -167,8 +170,12 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
               if ('${s['pub'] ?? ''}' == pub)
                 {
                   ...s,
-                  'pin': _pinCtrl.text.trim(),
-                  'acceso': _accesoCtrl.text.trim(),
+                  'pin': _pinCtrl.text.trim().isNotEmpty
+                      ? _pinCtrl.text.trim()
+                      : '${s['pin'] ?? ''}',
+                  'acceso': _accesoCtrl.text.trim().isNotEmpty
+                      ? _accesoCtrl.text.trim()
+                      : '${s['acceso'] ?? ''}',
                 }
               else
                 s,
@@ -182,8 +189,10 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           _autenticado = true;
           _aviso = null;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('PIN correcto: autenticado')));
+        if (eraEsperando) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('PIN correcto: autenticado')));
+        }
         // Ya autenticado: trae la lista sin que el usuario toque nada.
         _listar();
       }
@@ -392,6 +401,20 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       if (guardada.isEmpty) {
         // TOFU silencioso: la primera vez se confía; si después la clave
         // cambia, `certificar` la rechaza.
+        Map<String, dynamic>? previo;
+        for (final s in Settings.instance.p2pServers) {
+          if ('${s['pub'] ?? ''}' == pub) {
+            previo = s;
+            break;
+          }
+        }
+        final pinGuardar = _pinCtrl.text.trim().isNotEmpty
+            ? _pinCtrl.text.trim()
+            : '${previo?['pin'] ?? ''}';
+        final accesoPrevio = '${previo?['acceso'] ?? ''}';
+        final accesoGuardar = _accesoCtrl.text.trim().isNotEmpty
+            ? _accesoCtrl.text.trim()
+            : (accesoPrevio.isNotEmpty ? accesoPrevio : pinGuardar);
         final servidores = <Map<String, dynamic>>[
           for (final s in Settings.instance.p2pServers)
             if ('${s['pub'] ?? ''}' != pub) s,
@@ -403,8 +426,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                     : (_p2p.serverNpub.isNotEmpty
                         ? _p2p.serverNpub
                         : 'server')),
-            'pin': _pinCtrl.text.trim(),
-            'acceso': _accesoCtrl.text.trim(),
+            'pin': pinGuardar,
+            'acceso': accesoGuardar,
             'pub': pub,
           },
         ];
@@ -415,7 +438,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       if (mounted) setState(() => _aviso = 'servidor certificado ✓');
       // Ya conocido: entra solo con la master y el acceso guardados.
       if (!_p2p.autenticado) {
-        for (final s in _servidores) {
+        for (final s in Settings.instance.p2pServers) {
           if ('${s['pub'] ?? ''}' != pub) continue;
           final master = '${s['pin'] ?? ''}'.isNotEmpty
               ? '${s['pin']}'
@@ -525,8 +548,12 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     try {
       _p2p.registrar('identidad: ${on ? 'iniciando' : 'deteniendo'}');
       if (on) {
-        await IdentidadP2P.instancia.iniciar(
-            master, () => _estados['wan'] ?? _estados['lan'] ?? '');
+        await IdentidadP2P.instancia.iniciar(master, () {
+          final w = Settings.instance.p2pUltimaWan;
+          return w.isNotEmpty
+              ? w
+              : (_estados['wan'] ?? _estados['lan'] ?? '');
+        });
       } else {
         await IdentidadP2P.instancia.detener();
       }
@@ -605,22 +632,42 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     final master = _pinCtrl.text.trim();
     if (master.isEmpty) return;
     final pub = _p2p.serverPub;
-    final servidores = <Map<String, dynamic>>[
-      for (final s in Settings.instance.p2pServers)
-        if (pub.isNotEmpty && '${s['pub'] ?? ''}' == pub)
-          {...s, 'pin': master, 'acceso': master}
-        else
-          s,
-      if (pub.isEmpty ||
-          !Settings.instance.p2pServers
-              .any((s) => '${s['pub'] ?? ''}' == pub))
-        {
-          'nombre': _serverName.isNotEmpty ? _serverName : 'server',
+    var hay = false;
+    final servidores = <Map<String, dynamic>>[];
+    for (final s in Settings.instance.p2pServers) {
+      final spub = '${s['pub'] ?? ''}';
+      final esEste = !hay &&
+          ((pub.isNotEmpty && spub == pub) ||
+              (pub.isEmpty && spub.isEmpty) ||
+              (pub.isNotEmpty &&
+                  spub.isEmpty &&
+                  '${s['pin'] ?? ''}' == master));
+      if (esEste) {
+        hay = true;
+        servidores.add({
+          ...s,
+          'nombre': _serverName.isNotEmpty
+              ? _serverName
+              : '${s['nombre'] ?? 'server'}',
           'pin': master,
           'acceso': master,
-          'pub': pub,
-        },
-    ];
+          if (pub.isNotEmpty) 'pub': pub,
+        });
+      } else if (pub.isEmpty && spub.isEmpty) {
+        // Duplicadas sin pub (de tecleos viejos): se descartan.
+        continue;
+      } else {
+        servidores.add(s);
+      }
+    }
+    if (!hay) {
+      servidores.add({
+        'nombre': _serverName.isNotEmpty ? _serverName : 'server',
+        'pin': master,
+        'acceso': master,
+        'pub': pub,
+      });
+    }
     Settings.instance.p2pServers = servidores;
     await Settings.instance.save();
     if (mounted) setState(() => _servidores = servidores);

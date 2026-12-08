@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 
 import 'notificaciones.dart';
+import 'settings.dart';
 
 /// Una conexión WebSocket con un servidor ciego MediaBlock.
 ///
@@ -32,6 +33,7 @@ class ConexionP2P {
   String nombre = '';
   bool certificado = false;
   Completer<String>? _proof;
+  Future<String>? _certificando;
 
   final _pendientes = <String, Completer<void>>{};
   IOSink? _bajada;
@@ -45,6 +47,7 @@ class ConexionP2P {
         if (nombre.isNotEmpty) 'server': nombre,
       };
   bool get conectado => _ws != null;
+  bool get escuchando => _http != null;
 
   void _emitir(String estado) {
     _estado = estado;
@@ -177,7 +180,18 @@ class ConexionP2P {
 
   /// Autentica al server: le pide firmar un nonce y verifica la firma
   /// Ed25519 contra la clave fijada ([pubEsperada]). Devuelve su pub.
-  Future<String> certificar({String? pubEsperada}) async {
+  Future<String> certificar({String? pubEsperada}) {
+    final enCurso = _certificando;
+    if (enCurso != null) return enCurso;
+    late final Future<String> f;
+    f = _certificarInterno(pubEsperada: pubEsperada).whenComplete(() {
+      if (identical(_certificando, f)) _certificando = null;
+    });
+    _certificando = f;
+    return f;
+  }
+
+  Future<String> _certificarInterno({String? pubEsperada}) async {
     for (var i = 0; i < 50 && pub.isEmpty; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
@@ -366,6 +380,9 @@ class MediaBlockP2P {
       final nueva = ConexionP2P(clave: clave, onLog: _registrar);
       nueva.estados.listen((e) {
         if (!_estados.isClosed) _estados.add(e);
+        // Al conectar un peer: certifica y autentica solo con la master
+        // guardada (no hay que abrir la ventana ni tocar Entrar).
+        if (e['ws'] == 'conectado') unawaited(_autoAuth(nueva));
       });
       nueva.mensajes.listen((m) {
         if (!_mensajes.isClosed) _mensajes.add(m);
@@ -402,6 +419,7 @@ class MediaBlockP2P {
       activa?.estadosActuales ?? {'ws': 'desconectado'};
   Stream<dynamic> get mensajes => _mensajes.stream;
   bool get conectado => activa?.conectado ?? false;
+  bool get escuchando => activa?.escuchando ?? false;
   bool get autenticado => activa?.autenticado ?? false;
   set autenticado(bool v) => activa?.autenticado = v;
   String get serverPub => activa?.pub ?? '';
@@ -412,6 +430,57 @@ class MediaBlockP2P {
 
   void enviar(Map<String, Object?> comando) => activa?.enviar(comando);
   void enviarBinario(Uint8List datos) => activa?.enviarBinario(datos);
+  /// Certifica y autentica solo al conectar, con la master guardada
+  /// (por pub; si todavía no tiene pub fijada, por la única sin pub).
+  Future<void> _autoAuth(ConexionP2P c) async {
+    if (c.autenticado) return;
+    for (var i = 0; i < 50 && c.pub.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (c.pub.isEmpty || c.autenticado) return;
+    Map<String, dynamic>? guardado;
+    Map<String, dynamic>? sinPub;
+    for (final s in Settings.instance.p2pServers) {
+      final sp = '${s['pub'] ?? ''}';
+      if (sp == c.pub) {
+        guardado = s;
+        break;
+      }
+      if (sp.isEmpty && '${s['pin'] ?? ''}'.isNotEmpty) sinPub ??= s;
+    }
+    guardado ??= sinPub;
+    final master = '${guardado?['pin'] ?? ''}';
+    if (master.isEmpty) return;
+    final accesoPrevio = '${guardado?['acceso'] ?? ''}';
+    final acceso = accesoPrevio.isNotEmpty ? accesoPrevio : master;
+    try {
+      final pub = await c.certificar(pubEsperada: '${guardado?['pub'] ?? ''}');
+      if ('${guardado?['pub'] ?? ''}'.isEmpty) {
+        // TOFU: se fija la pub en la entrada que tenía la master.
+        Settings.instance.p2pServers = [
+          for (final s in Settings.instance.p2pServers)
+            if (identical(s, guardado))
+              {
+                ...s,
+                'nombre': '${s['nombre'] ?? ''}'.isNotEmpty
+                    ? '${s['nombre']}'
+                    : c.nombre,
+                'pin': master,
+                'acceso': acceso,
+                'pub': pub,
+              }
+            else
+              s,
+        ];
+        unawaited(Settings.instance.save());
+      }
+      _registrar('certificado: autenticando con ${c.nombre}');
+      c.enviar({'op': 'auth', 'pin': master, 'acceso': acceso});
+    } catch (e) {
+      _registrar('auto-auth ERROR: $e');
+    }
+  }
+
   Future<String> certificar({String? pubEsperada}) =>
       activa!.certificar(pubEsperada: pubEsperada);
   Future<void> subirArchivo(String nombre, File archivo) =>

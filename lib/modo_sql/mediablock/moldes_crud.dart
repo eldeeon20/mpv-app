@@ -224,6 +224,31 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       }
       filas = await Indice.servidoresP2P(pass);
       if (filas.isEmpty) return;
+      // El índice manda: la pantalla del server lee de acá.
+      Settings.instance.p2pServers = [
+        for (final f in filas)
+          {
+            'nombre': '${f['nombre'] ?? ''}',
+            'pin': '${f['master'] ?? ''}',
+            'acceso': '${f['acceso'] ?? ''}',
+            'pub': '${f['pub'] ?? ''}',
+            'npub': '${f['npub'] ?? ''}',
+          },
+      ];
+      unawaited(Settings.instance.save());
+      // WS en escucha automática: el server se conecta solo (sin abrir
+      // la ventana ni tocar Escuchar).
+      if (!MediaBlockP2P.instancia.escuchando &&
+          !MediaBlockP2P.instancia.conectado) {
+        try {
+          final puerto = _puertoWsGuardado();
+          await MediaBlockP2P.instancia.escuchar(puerto);
+          _add('· WS escuchando en $puerto (esperando al server)');
+          unawaited(_publicarWanAuto(puerto));
+        } catch (e) {
+          _add('✗ WS escuchar: $e');
+        }
+      }
       final master = '${filas.first['master'] ?? ''}';
       if (master.isEmpty || IdentidadP2P.instancia.activo) return;
       await IdentidadP2P.instancia.iniciar(
@@ -232,6 +257,25 @@ extension MoldesCrudExt on _MediaBlockScreenState {
     } catch (e) {
       _add('✗ identidad P2P: $e');
     }
+  }
+
+  /// Puerto WS guardado en la última WAN conocida (default 9999).
+  int _puertoWsGuardado() {
+    final m = RegExp(r':(\d+)/ws').firstMatch(Settings.instance.p2pUltimaWan);
+    final p = m == null ? null : int.tryParse(m.group(1)!);
+    return (p != null && p > 0 && p <= 65535) ? p : 9999;
+  }
+
+  /// Deja la WAN del WS en Settings (para responderla por Nostr).
+  Future<void> _publicarWanAuto(int puerto) async {
+    try {
+      final lan = await Upnp.ipLocal();
+      var wan = 'ws://$lan:$puerto/ws';
+      final ext = await Upnp.abrirPuerto(puerto);
+      if (ext != null) wan = 'ws://${ext.ip}:${ext.puerto}/ws';
+      Settings.instance.p2pUltimaWan = wan;
+      await Settings.instance.save();
+    } catch (_) {}
   }
 
   /// Carpetas desde el ÍNDICE cifrado (sin abrir las SQL de moldes).
@@ -248,10 +292,8 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         return;
       }
       await Indice.asegurar(p);
-      // Índice desbloqueado: si hay servers guardados, Nostr arranca solo.
-      if (!IdentidadP2P.instancia.activo) {
-        unawaited(_identidadDesdeIndice());
-      }
+      // Índice desbloqueado: Nostr + WS en escucha automática.
+      unawaited(_identidadDesdeIndice());
       await _telegramActualizarEstadoIndice();
       final telegram = await Indice.credencialesTelegram(p);
       if (_telegramApiIdCtrl.text.isEmpty) {

@@ -48,6 +48,7 @@ import '../services/telegram_bot_storage.dart';
 import '../services/identidad_p2p.dart';
 import '../services/kaggle_service.dart';
 import '../services/mediablock_p2p.dart';
+import '../services/upnp.dart';
 import '../services/tg_parte_cache.dart';
 import '../services/telegram_mld_manifest_store.dart';
 import '../services/telegram_user_account.dart';
