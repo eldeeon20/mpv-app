@@ -1278,6 +1278,11 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
               _add('· bitácora copiada (${_log.length} líneas)');
             },
           ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            tooltip: 'Limpiar bitácora',
+            onPressed: () => setState(_log.clear),
+          ),
         ]),
         for (final l in _log)
           if (l.startsWith('⚠'))

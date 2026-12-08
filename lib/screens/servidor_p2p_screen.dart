@@ -992,6 +992,11 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                     onPressed: () =>
                         _copiar(_p2p.log.join('\n')),
                   ),
+                  IconButton(
+                    tooltip: 'Limpiar log',
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    onPressed: () => setState(_p2p.log.clear),
+                  ),
                 ]),
                 SelectableText(
                   _p2p.log.isEmpty

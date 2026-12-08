@@ -98,6 +98,9 @@ class ConexionP2P {
           }
           if (json['error'] != null) _log('error del server: ${json['error']}');
           if (json['ok'] == true && json['server'] != null) {
+            // El server confirmó el auth: el estado vale para toda la app,
+            // no solo para la pantalla que esté abierta.
+            autenticado = true;
             _log('autenticado con $nombre');
           }
           if (op == 'proof') {
