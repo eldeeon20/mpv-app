@@ -228,8 +228,8 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       filas = await Indice.servidoresP2P(pass);
       // WS en escucha automática PRIMERO: el server se conecta solo, haya
       // o no filas en p2p_servers (sin abrir la ventana ni tocar Escuchar).
-      if (!MediaBlockP2P.instancia.escuchando &&
-          !MediaBlockP2P.instancia.conectado) {
+      if (!MediaBlockP2P.instancia.hayEscucha &&
+          !MediaBlockP2P.instancia.hayConexion) {
         try {
           final puerto = _puertoWsGuardado();
           await MediaBlockP2P.instancia.escuchar(puerto);

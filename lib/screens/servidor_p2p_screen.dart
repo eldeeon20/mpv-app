@@ -50,6 +50,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   String? _aviso;
   /// Estado visible del guardado de "master srv" (junto al campo).
   String _estadoMasterSvr = '';
+  /// Master con la que está corriendo la identidad (para detectar cambios).
+  String _masterAplicada = '';
   bool _conectado = false;
   bool _autenticado = false;
   bool _esperandoAuth = false;
@@ -62,13 +64,23 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _servidores = [...Settings.instance.p2pServers];
     // La conexión vive en el singleton del proceso: al volver a esta
     // pantalla se restaura, no se muestra "desconectado" ni se cierra.
-    _conectado = _p2p.conectado || _p2p.escuchando;
+    _conectado = _p2p.hayConexion || _p2p.hayEscucha;
     _autenticado = _p2p.autenticado;
     _estados = _p2p.estadosActuales;
     // La identidad también vive en el proceso: si ya corre, se muestra.
     _anunciando = IdentidadP2P.instancia.activo;
     _pkarrPub = IdentidadP2P.instancia.pkarrPub;
     _npub = IdentidadP2P.instancia.npub;
+    // Las pub son públicas: se muestran aunque todavía no haya master.
+    unawaited(IdentidadP2P.instancia.cargarPublicas().then((_) {
+      if (!mounted) return;
+      setState(() {
+        if (_pkarrPub.isEmpty) {
+          _pkarrPub = IdentidadP2P.instancia.pkarrPub;
+        }
+        if (_npub.isEmpty) _npub = IdentidadP2P.instancia.npub;
+      });
+    }));
     // Con un server guardado: arranca la identidad (Nostr) y, si no hay
     // conexión viva, se queda escuchando. Sin volver a pedir la master.
     // Siempre (aunque al abrir todavía no haya lista cargada): espera
@@ -77,7 +89,9 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       if (!mounted) return;
       // Primero escuchar (sin esperar carga ni índice): que el server
       // pueda entrar siempre, aunque la lista todavía no cargó.
-      if (!_conectado && !_p2p.escuchando) unawaited(_escuchar());
+      if (!_conectado && !_p2p.hayEscucha && !_p2p.hayConexion) {
+        unawaited(_escuchar());
+      }
       await Settings.instance.load();
       if (!mounted) return;
       if (_servidores.isEmpty && Settings.instance.p2pServers.isNotEmpty) {
@@ -85,7 +99,10 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       }
       // Sin pedir la pass acá: si el índice ya se desbloqueó (Moldes),
       // se refresca desde su sesión y arrancan identidad/WS.
-      if (Indice.desbloqueado) {
+      // Solo se relee si no hay lista en memoria: abrir `indice.db` cifrado
+      // deriva la clave de sqlite3mc en el hilo de UI y en cada entrada
+      // producía el tirón/congelamiento.
+      if (Indice.desbloqueado && _servidores.isEmpty) {
         await _cargarDelIndice(silencioso: true);
         if (!mounted) return;
       }
@@ -114,7 +131,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           if (_p2p.nombreServidor.isNotEmpty) {
             _serverName = _p2p.nombreServidor;
           }
-          _conectado = _p2p.conectado || _p2p.escuchando;
+          _conectado = _p2p.hayConexion || _p2p.hayEscucha;
           _autenticado = _p2p.autenticado;
         });
       }
@@ -392,6 +409,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         pub: pub,
         npub: _p2p.serverNpub,
       );
+      unawaited(_asegurarIdentidad());
     }
   }
 
@@ -630,7 +648,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         unawaited(_asegurarIdentidad());
       }
       // Y el WS escuchando, igual que al abrir el índice en Moldes.
-      if (!_p2p.escuchando && !_p2p.conectado) unawaited(_escuchar());
+      if (!_p2p.hayEscucha && !_p2p.hayConexion) unawaited(_escuchar());
     } catch (e) {
       if (mounted && !silencioso) {
         setState(() => _aviso = 'ERROR índice: $e');
@@ -668,6 +686,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   Future<void> _asegurarIdentidad() async {
     if (IdentidadP2P.instancia.activo) {
       // Ya corre: refrescar pub en pantalla (pudo arrancarla Moldes).
+      if (_masterAplicada.isEmpty) _masterAplicada = _pinCtrl.text.trim();
       if (mounted) {
         setState(() {
           _anunciando = true;
@@ -710,6 +729,18 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     }
     if (master.isEmpty) return;
     _pinCtrl.text = master;
+    // Deriva las claves ya para que Pkarr/Nostr se vean sin esperar a los
+    // relays: si el server entró por WS directo, esto es lo que faltaba.
+    try {
+      await IdentidadP2P.instancia.asegurar(master);
+      if (mounted) {
+        setState(() {
+          _pkarrPub = IdentidadP2P.instancia.pkarrPub;
+          _npub = IdentidadP2P.instancia.npub;
+          _anunciando = true;
+        });
+      }
+    } catch (_) {}
     await _toggleAnuncio(true);
   }
 
@@ -737,6 +768,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         _anunciando = on;
         _pkarrPub = IdentidadP2P.instancia.pkarrPub;
         _npub = IdentidadP2P.instancia.npub;
+        if (on) _masterAplicada = master;
         _aviso = on
             ? 'identidad activa: escuchando DMs (la IP se publica a mano)'
             : null;
@@ -882,6 +914,19 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       npub: _p2p.serverNpub,
       nombre: nombreGuardar ?? 'server',
     );
+    // Con la master srv ya cargada, arranca Pkarr/Nostr para que las pub
+    // se vean aunque el server haya entrado por WS directo.
+    // Si cambió la master, la identidad vieja se detiene: las claves
+    // (y sus pub) se derivan de nuevo con la nueva.
+    if (IdentidadP2P.instancia.activo &&
+        _masterAplicada.isNotEmpty &&
+        _masterAplicada != masterSvr) {
+      await IdentidadP2P.instancia.detener();
+      _masterAplicada = '';
+      _p2p.autenticado = false;
+      if (mounted) setState(() => _autenticado = false);
+    }
+    unawaited(_asegurarIdentidad());
   }
 
   void _listar() {
@@ -1460,15 +1505,17 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
           ]),
           const SizedBox(height: 10),
           if (_autenticado)
-            Row(children: [
-              const Icon(Icons.verified_user_rounded,
-                  color: Colors.green, size: 18),
-              const SizedBox(width: 6),
-              Text('Autenticado',
-                  style: TextStyle(color: Paleta.suave(context))),
-            ])
-          else
-            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(children: [
+                const Icon(Icons.verified_user_rounded,
+                    color: Colors.green, size: 18),
+                const SizedBox(width: 6),
+                Text('Autenticado',
+                    style: TextStyle(color: Paleta.suave(context))),
+              ]),
+            ),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Expanded(
                   child: TextField(
@@ -1541,10 +1588,12 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                       const Icon(Icons.verified_rounded,
                           color: Colors.green, size: 18),
                   ]),
-                  if (!IdentidadP2P.instancia.activo)
+                  if (!IdentidadP2P.instancia.activo &&
+                      _pkarrPub.isEmpty &&
+                      _npub.isEmpty)
                     Text(
-                        'Sin identidad activa: abrí el índice con su clave '
-                        '(la master está adentro).',
+                        'Sin pub guardadas: poné la master una vez para '
+                        'crearlas. Después se ven sin master.',
                         style: TextStyle(
                             fontSize: 11, color: Paleta.suave(context))),
                   _publica(

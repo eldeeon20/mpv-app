@@ -355,147 +355,235 @@ extension CuentasExt on _MediaBlockScreenState {
     return sel;
   }
 
+  /// Cuentas y servidores: pestañas dentro de la misma ventana
+  /// (lista, agregar y cuenta personal TDLib).
   Widget _tabCuentas() {
-    final bots =
-        _cuentasNube.where((account) => account.proveedor == 'telegram_bot');
-    final hf =
-        _cuentasNube.where((account) => account.proveedor == 'huggingface');
-    return Scrollbar(
-      thumbVisibility: true,
-      interactive: true,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+    return DefaultTabController(
+      length: 3,
+      child: Column(
         children: [
-          const Text(
-            'Cuentas y servidores',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Agregá varios destinos. Al subir un molde vas a poder elegir '
-            'cuál usar. Las credenciales se guardan en el índice cifrado.',
-          ),
-          const SizedBox(height: 12),
-          FilledButton.tonalIcon(
-            onPressed: _crearCuentaNube,
-            icon: const Icon(Icons.add_rounded),
-            label: const Text('Agregar cuenta de nube'),
-          ),
-          const SizedBox(height: 8),
-          const Text('Telegram Bot API',
-              style: TextStyle(fontWeight: FontWeight.bold)),
-          for (final account in bots)
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.send_rounded),
-                title: Text(account.nombre),
-                subtitle: Text(account.destino),
-                trailing: IconButton(
-                  tooltip: 'Eliminar cuenta',
-                  onPressed: () => _eliminarCuentaNube(account),
-                  icon: const Icon(Icons.delete_outline_rounded),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 8, 4),
+            child: Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Cuentas y servidores',
+                        style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4)),
+                    Text('Telegram · Hugging Face · Kaggle · TDLib',
+                        style: TextStyle(
+                            fontSize: 11, color: Paleta.suave(context))),
+                  ],
                 ),
               ),
-            ),
-          const SizedBox(height: 8),
-          const Text('Hugging Face',
-              style: TextStyle(fontWeight: FontWeight.bold)),
-          for (final account in hf)
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.cloud_rounded),
-                title: Text(account.nombre),
-                subtitle: Text(account.destino),
-                trailing: IconButton(
-                  tooltip: 'Eliminar cuenta',
-                  onPressed: () => _eliminarCuentaNube(account),
-                  icon: const Icon(Icons.delete_outline_rounded),
-                ),
+              IconButton(
+                tooltip: 'Cerrar',
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.close_rounded),
               ),
-            ),
-          const Divider(height: 28),
-          const Text(
-            'Cuenta personal de Telegram (TDLib)',
-            style: TextStyle(fontWeight: FontWeight.bold),
+            ]),
           ),
-          const Text(
-            'Se usa para guardar y restaurar index.db en Mensajes guardados. '
-            'No es un destino de subida de moldes. '
-            'La autorización TDLib está disponible solo en Android.',
-            style: TextStyle(fontSize: 12),
-          ),
-          const SizedBox(height: 8),
-          campoTexto(_telegramApiIdCtrl, 'API ID de my.telegram.org'),
-          const SizedBox(height: 6),
-          campoTexto(_telegramApiHashCtrl, 'API Hash', oculto: true),
-          FilledButton.tonalIcon(
-            onPressed: Platform.isAndroid ? _telegramCuentaGuardar : null,
-            icon: const Icon(Icons.login_rounded, size: 18),
-            label: Text(Platform.isAndroid
-                ? 'Guardar credenciales e iniciar TDLib'
-                : 'TDLib personal no disponible en Windows'),
-          ),
-          if (_telegramUserStep == TelegramUserAuthStep.waitingPhone) ...[
-            campoTexto(_telegramPhoneCtrl, 'teléfono internacional (+...)'),
-            FilledButton.tonal(
-              onPressed: _telegramEnviarPasoAuth,
-              child: const Text('Enviar teléfono'),
-            ),
-          ],
-          if (_telegramUserStep == TelegramUserAuthStep.waitingCode) ...[
-            campoTexto(_telegramCodeCtrl, 'código recibido de Telegram'),
-            FilledButton.tonal(
-              onPressed: _telegramEnviarPasoAuth,
-              child: const Text('Enviar código'),
-            ),
-          ],
-          if (_telegramUserStep == TelegramUserAuthStep.waitingPassword) ...[
-            campoTexto(_telegramPasswordCtrl, 'contraseña 2FA', oculto: true),
-            FilledButton.tonal(
-              onPressed: _telegramEnviarPasoAuth,
-              child: const Text('Enviar contraseña'),
-            ),
-          ],
-          if (_telegramUserError != null)
-            Text(_telegramUserError!,
-                style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
-          if (_telegramUserStep == TelegramUserAuthStep.ready)
-            const ListTile(
-              dense: true,
-              leading: Icon(Icons.verified_rounded, color: Colors.greenAccent),
-              title: Text('Cuenta personal Telegram autorizada'),
-            ),
-          ListTile(
-            dense: true,
-            leading: Icon(
-              _telegramIndexPendiente
-                  ? Icons.cloud_off_rounded
-                  : Icons.cloud_done_rounded,
-              color: _telegramIndexPendiente
-                  ? Colors.amberAccent
-                  : Colors.greenAccent,
-            ),
-            title: Text(_telegramIndexPendiente
-                ? 'index.db: respaldo pendiente'
-                : 'index.db: respaldado'),
-          ),
-          Wrap(
-            spacing: 8,
-            children: [
-              FilledButton.tonalIcon(
-                onPressed: _telegramUser.isReady ? _telegramSubirIndice : null,
-                icon: const Icon(Icons.backup_rounded, size: 18),
-                label: const Text('Respaldar index.db'),
-              ),
-              FilledButton.tonalIcon(
-                onPressed: _telegramUser.isReady ? _telegramBajarIndice : null,
-                icon: const Icon(Icons.restore_rounded, size: 18),
-                label: const Text('Restaurar index.db'),
-              ),
+          // Sin deslizar: el dedo horizontal ya es de las listas.
+          TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            tabs: const [
+              Tab(text: 'Cuentas'),
+              Tab(text: 'Agregar'),
+              Tab(text: 'Telegram (TDLib)'),
             ],
+          ),
+          Expanded(
+            child: TabBarView(
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                _cuentasLista(),
+                _cuentasAgregar(),
+                _cuentasTdlib(),
+              ],
+            ),
           ),
         ],
       ),
+    );
+  }
+
+  /// Pestaña Cuentas: solo la lista, agrupada por servicio con su total
+  /// (ej. 3 de Telegram, 2 de HF, 4 de Kaggle).
+  Widget _cuentasLista() {
+    final tg =
+        _cuentasNube.where((a) => a.proveedor == 'telegram_bot').toList();
+    final hf =
+        _cuentasNube.where((a) => a.proveedor == 'huggingface').toList();
+    final kg = _cuentasNube.where((a) => a.proveedor == 'kaggle').toList();
+    final vacia = tg.isEmpty && hf.isEmpty && kg.isEmpty;
+
+    Widget grupo(String titulo, IconData icono, List<CuentaNube> cuentas) {
+      if (cuentas.isEmpty) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _seccionTitulo('$titulo (${cuentas.length})', icono),
+          for (final cuenta in cuentas)
+            Card(
+              margin: const EdgeInsets.only(bottom: 6),
+              child: ListTile(
+                dense: true,
+                leading: Icon(icono),
+                title: Text(cuenta.nombre),
+                trailing: IconButton(
+                  tooltip: 'Eliminar cuenta',
+                  onPressed: () => _eliminarCuentaNube(cuenta),
+                  icon: const Icon(Icons.delete_outline_rounded),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(children: [
+          const Expanded(
+            child: Text('Todas las cuentas',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          IconButton(
+            tooltip: 'Actualizar',
+            onPressed: _refrescarCuentasNube,
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+          ),
+        ]),
+        if (vacia)
+          Text(
+            'Sin cuentas todavía: agregalas en la pestaña Agregar.',
+            style: TextStyle(fontSize: 12, color: Paleta.suave(context)),
+          )
+        else ...[
+          grupo('Telegram Bot API', Icons.send_rounded, tg),
+          grupo('Hugging Face', Icons.cloud_rounded, hf),
+          grupo('Kaggle', Icons.science_outlined, kg),
+        ],
+      ],
+    );
+  }
+
+  /// Pestaña Agregar: alta de cuentas de nube (varias por servicio).
+  Widget _cuentasAgregar() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text('Agregar cuenta',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        Text(
+          'Podés tener varias cuentas por servicio (Telegram Bot, '
+          'Hugging Face, Kaggle). Al subir un molde elegís cuál usar. '
+          'Las credenciales se guardan dentro de index.db cifrado.',
+          style: TextStyle(fontSize: 12, color: Paleta.suave(context)),
+        ),
+        const SizedBox(height: 12),
+        FilledButton.tonalIcon(
+          onPressed: _crearCuentaNube,
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('Agregar cuenta de nube'),
+        ),
+      ],
+    );
+  }
+
+  /// Pestaña Telegram (TDLib): cuenta personal, NO bot. Solo respalda y
+  /// restaura index.db en Mensajes guardados (autorización en Android).
+  Widget _cuentasTdlib() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text(
+          'Cuenta personal de Telegram (TDLib)',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        const Text(
+          'Se usa para guardar y restaurar index.db en Mensajes guardados. '
+          'No es un destino de subida de moldes. '
+          'La autorización TDLib está disponible solo en Android.',
+          style: TextStyle(fontSize: 12),
+        ),
+        const SizedBox(height: 8),
+        campoTexto(_telegramApiIdCtrl, 'API ID de my.telegram.org'),
+        const SizedBox(height: 6),
+        campoTexto(_telegramApiHashCtrl, 'API Hash', oculto: true),
+        FilledButton.tonalIcon(
+          onPressed: Platform.isAndroid ? _telegramCuentaGuardar : null,
+          icon: const Icon(Icons.login_rounded, size: 18),
+          label: Text(Platform.isAndroid
+              ? 'Guardar credenciales e iniciar TDLib'
+              : 'TDLib personal no disponible en Windows'),
+        ),
+        if (_telegramUserStep == TelegramUserAuthStep.waitingPhone) ...[
+          campoTexto(_telegramPhoneCtrl, 'teléfono internacional (+...)'),
+          FilledButton.tonal(
+            onPressed: _telegramEnviarPasoAuth,
+            child: const Text('Enviar teléfono'),
+          ),
+        ],
+        if (_telegramUserStep == TelegramUserAuthStep.waitingCode) ...[
+          campoTexto(_telegramCodeCtrl, 'código recibido de Telegram'),
+          FilledButton.tonal(
+            onPressed: _telegramEnviarPasoAuth,
+            child: const Text('Enviar código'),
+          ),
+        ],
+        if (_telegramUserStep == TelegramUserAuthStep.waitingPassword) ...[
+          campoTexto(_telegramPasswordCtrl, 'contraseña 2FA', oculto: true),
+          FilledButton.tonal(
+            onPressed: _telegramEnviarPasoAuth,
+            child: const Text('Enviar contraseña'),
+          ),
+        ],
+        if (_telegramUserError != null)
+          Text(_telegramUserError!,
+              style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
+        if (_telegramUserStep == TelegramUserAuthStep.ready)
+          const ListTile(
+            dense: true,
+            leading: Icon(Icons.verified_rounded, color: Colors.greenAccent),
+            title: Text('Cuenta personal Telegram autorizada'),
+          ),
+        ListTile(
+          dense: true,
+          leading: Icon(
+            _telegramIndexPendiente
+                ? Icons.cloud_off_rounded
+                : Icons.cloud_done_rounded,
+            color:
+                _telegramIndexPendiente ? Colors.amberAccent : Colors.greenAccent,
+          ),
+          title: Text(_telegramIndexPendiente
+              ? 'index.db: respaldo pendiente'
+              : 'index.db: respaldado'),
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: _telegramUser.isReady ? _telegramSubirIndice : null,
+              icon: const Icon(Icons.backup_rounded, size: 18),
+              label: const Text('Respaldar index.db'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _telegramUser.isReady ? _telegramBajarIndice : null,
+              icon: const Icon(Icons.restore_rounded, size: 18),
+              label: const Text('Restaurar index.db'),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

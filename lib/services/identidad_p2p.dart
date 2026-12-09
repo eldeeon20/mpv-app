@@ -79,6 +79,31 @@ class IdentidadP2P {
     return dir;
   }
 
+  /// Pub públicas guardadas en claro (no son secretas): permiten mostrar
+  /// Pkarr/Nostr aunque todavía no se haya puesto la master del server.
+  Future<void> cargarPublicas() async {
+    try {
+      final f = File('${(await _dir()).path}/publicas.txt');
+      if (!await f.exists()) return;
+      for (final l in await f.readAsLines()) {
+        final i = l.indexOf('=');
+        if (i <= 0) continue;
+        final k = l.substring(0, i).trim();
+        final v = l.substring(i + 1).trim();
+        if (k == 'pkarr' && v.isNotEmpty) _pkarrPublica = v;
+        if (k == 'nostr' && v.isNotEmpty) _nostrPublica = v;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _guardarPublicas() async {
+    try {
+      final f = File('${(await _dir()).path}/publicas.txt');
+      await f.writeAsString(
+          'pkarr=$_pkarrPublica\nnostr=$_nostrPublica\n');
+    } catch (_) {}
+  }
+
   /// Carga las claves con [master]; si no existen, las crea.
   Future<void> asegurar(String master) async {
     if (master.isEmpty) {
@@ -95,6 +120,7 @@ class IdentidadP2P {
         : (await nostr.gestionCrearCuenta(
                 pin: master, dir: dirN.path, nombre: 'p2p'))
             .npub;
+    await _guardarPublicas();
   }
 
   /// Publica [url] como TXT `ws` en Pkarr (si cambió desde la última vez).

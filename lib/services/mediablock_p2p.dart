@@ -420,6 +420,11 @@ class MediaBlockP2P {
   Stream<dynamic> get mensajes => _mensajes.stream;
   bool get conectado => activa?.conectado ?? false;
   bool get escuchando => activa?.escuchando ?? false;
+  /// ¿Alguna conexión está conectada / escuchando? (no solo la activa).
+  /// Sirve para no volver a abrir el listener al entrar a una pantalla:
+  /// reabrir cerraba el peer que ya estaba conectado.
+  bool get hayConexion => conexiones.values.any((c) => c.conectado);
+  bool get hayEscucha => conexiones.values.any((c) => c.escuchando);
   bool get autenticado => activa?.autenticado ?? false;
   set autenticado(bool v) => activa?.autenticado = v;
   String get serverPub => activa?.pub ?? '';
