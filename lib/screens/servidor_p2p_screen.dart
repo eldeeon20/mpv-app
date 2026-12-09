@@ -18,12 +18,7 @@ import '../services/upnp.dart';
 
 /// Enchufe: conecta por WebRTC con el servidor ciego de bloques.
 class ServidorP2PScreen extends StatefulWidget {
-  const ServidorP2PScreen({super.key, this.passIndice});
-
-  /// Pass del índice de esta sesión (la pasa quien abre la ventana):
-  /// solo para escribir/leer la master en index.db. No se guarda en
-  /// disco ni en ningún static.
-  final String? passIndice;
+  const ServidorP2PScreen({super.key});
 
   @override
   State<ServidorP2PScreen> createState() => _ServidorP2PScreenState();
@@ -35,7 +30,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   final _puertoCtrl = TextEditingController(text: '9999');
   final _pinCtrl = TextEditingController();
   final _accesoCtrl = TextEditingController();
-  final _passIndiceCtrl = TextEditingController();
   final _nombreCtrl = TextEditingController();
   Timer? _guardarTimer;
   List<Map<String, dynamic>> _servidores = [];
@@ -54,6 +48,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   Map<String, String> _estados = {'ws': 'desconectado'};
 
   String? _aviso;
+  /// Estado visible del guardado de "master srv" (junto al campo).
+  String _estadoMasterSvr = '';
   bool _conectado = false;
   bool _autenticado = false;
   bool _esperandoAuth = false;
@@ -79,29 +75,19 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     // Settings y recién ahí decide.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      // Primero escuchar (sin esperar carga ni índice): que el server
+      // pueda entrar siempre, aunque la lista todavía no cargó.
+      if (!_conectado && !_p2p.escuchando) unawaited(_escuchar());
       await Settings.instance.load();
       if (!mounted) return;
       if (_servidores.isEmpty && Settings.instance.p2pServers.isNotEmpty) {
         setState(() => _servidores = [...Settings.instance.p2pServers]);
       }
-      // El índice manda: si hay pass de esta sesión, la lista sale de ahí.
-      final pass = widget.passIndice;
-      if (pass != null && pass.isNotEmpty) {
-        try {
-          final filas = await Indice.servidoresP2P(pass);
-          if (!mounted) return;
-          if (filas.isNotEmpty) {
-            setState(() => _servidores = [
-                  for (final f in filas)
-                    {
-                      'nombre': '${f['nombre'] ?? ''}',
-                      'pin': '${f['master'] ?? ''}',
-                      'pub': '${f['pub'] ?? ''}',
-                      'npub': '${f['npub'] ?? ''}',
-                    },
-                ]);
-          }
-        } catch (_) {}
+      // Sin pedir la pass acá: si el índice ya se desbloqueó (Moldes),
+      // se refresca desde su sesión y arrancan identidad/WS.
+      if (Indice.desbloqueado) {
+        await _cargarDelIndice(silencioso: true);
+        if (!mounted) return;
       }
       if (_servidores.isNotEmpty) {
         // Primer guardado CON master (el primero puede no tenerla).
@@ -117,9 +103,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         if (_accesoCtrl.text.isEmpty) _accesoCtrl.text = '${elegido['pin'] ?? ''}';
         unawaited(_asegurarIdentidad());
       }
-      // La URL no es identidad (la IP cambia): escuchamos y el
-      // server se conecta con la dirección que publicó.
-      if (!_conectado && !_p2p.escuchando) unawaited(_escuchar());
     });
     _sub = _p2p.mensajes.listen(_alMensaje);
     _subEstados = _p2p.estados.listen((e) {
@@ -155,7 +138,6 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _puertoCtrl.dispose();
     _pinCtrl.dispose();
     _accesoCtrl.dispose();
-    _passIndiceCtrl.dispose();
     _nombreCtrl.dispose();
     super.dispose();
   }
@@ -402,8 +384,15 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         },
     ];
     Settings.instance.p2pServers = servidores;
-    await Settings.instance.save();
     if (mounted) setState(() => _servidores = servidores);
+    final masterSvr = _pinCtrl.text.trim();
+    if (masterSvr.isNotEmpty) {
+      await _persistirMasterSvr(
+        masterSvr: masterSvr,
+        pub: pub,
+        npub: _p2p.serverNpub,
+      );
+    }
   }
 
   /// Identificador para fijar la clave del server: la URL, o el puerto
@@ -495,41 +484,100 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     }
   }
 
-  /// Guarda nombre + passes + pub/npub en index.db (la URL no es
-  /// identidad: la IP cambia y se actualiza al reconectar).
-  Future<void> _guardarEnIndice() async {
-    final pass = _passIndiceCtrl.text.trim();
-    if (pass.isEmpty) {
-      setState(() => _aviso = 'poné la pass del índice');
+  /// Persiste el server actual en index.db. La pass del índice ya quedó
+  /// en memoria al desbloquearlo: acá NO se pide ni se guarda de nuevo.
+  /// "master srv" es la del servidor, distinta de la master del anillo.
+  Future<void> _persistirMasterSvr({
+    required String masterSvr,
+    required String pub,
+    required String npub,
+    String nombre = '',
+  }) async {
+    final nombreFinal = nombre.isNotEmpty
+        ? nombre
+        : (_serverName.isNotEmpty
+            ? _serverName
+            : (pub.isNotEmpty ? pub : 'server'));
+    if (!Indice.desbloqueado) {
+      if (mounted) {
+        setState(() => _estadoMasterSvr =
+            'NO se guardó: el índice está cerrado (poné su clave al iniciar)');
+      }
       return;
     }
     try {
-      final nombre = _serverName.isNotEmpty
-          ? _serverName
-          : (_p2p.serverNpub.isNotEmpty ? _p2p.serverNpub : 'server');
       await Indice.guardarServidorP2P(
-        pass: pass,
-        nombre: nombre,
-        master: _pinCtrl.text.trim(),
-        acceso: _accesoCtrl.text.trim(),
-        pub: _p2p.serverPub,
-        npub: _p2p.serverNpub,
+        nombre: nombreFinal,
+        master: masterSvr,
+        acceso: masterSvr,
+        pub: pub,
+        npub: npub,
       );
-      if (mounted) setState(() => _aviso = 'guardado en índice: $nombre');
+      // Verificación real: releer indice.db y comparar la master guardada.
+      final filas = await Indice.servidoresP2P();
+      Map<String, Object?>? fila;
+      for (final f in filas) {
+        if ('${f['nombre'] ?? ''}' == nombreFinal) {
+          fila = f;
+          break;
+        }
+      }
+      final guardada = '${fila?['master'] ?? ''}';
+      if (fila == null || guardada != masterSvr) {
+        if (mounted) {
+          setState(() => _estadoMasterSvr =
+              'NO se guardó: releí el índice y no coincide ($nombreFinal)');
+        }
+        return;
+      }
+      if (mounted) {
+        setState(() => _estadoMasterSvr =
+            'guardado y verificado en el índice ($nombreFinal)');
+      }
     } catch (e) {
-      if (mounted) setState(() => _aviso = 'ERROR índice: $e');
+      if (mounted) setState(() => _estadoMasterSvr = 'ERROR índice: $e');
     }
   }
 
-  /// Carga los servidores guardados en index.db.
-  Future<void> _cargarDelIndice() async {
-    final pass = _passIndiceCtrl.text.trim();
-    if (pass.isEmpty) {
-      setState(() => _aviso = 'poné la pass del índice');
+  /// Botón Guardar: no espera el debounce del tecleo.
+  Future<void> _guardarMasterSvrAhora() async {
+    _guardarTimer?.cancel();
+    final m = _pinCtrl.text.trim();
+    if (m.isEmpty) {
+      if (mounted) {
+        setState(() => _estadoMasterSvr = 'escribí la master srv para guardarla');
+      }
+      return;
+    }
+    if (mounted) setState(() => _estadoMasterSvr = 'guardando master srv…');
+    await _guardarMasterAuto();
+  }
+
+  /// Botón Cargar: relee el índice y rellena el campo con la master srv.
+  Future<void> _recargarMasterSvr() async {
+    if (!Indice.desbloqueado) {
+      if (mounted) {
+        setState(() => _estadoMasterSvr =
+            'índice cerrado: poné su clave al iniciar para leer la master srv');
+      }
+      return;
+    }
+    if (mounted) setState(() => _estadoMasterSvr = 'leyendo master srv del índice…');
+    await _cargarDelIndice(silencioso: false, forzar: true);
+  }
+
+  /// Lee los servidores de index.db con la sesión ya abierta (sin pedir
+  /// la pass otra vez) y, si hay master srv, arranca Pkarr/Nostr y el WS.
+  Future<void> _cargarDelIndice({bool silencioso = false, bool forzar = false}) async {
+    if (!Indice.desbloqueado) {
+      if (!silencioso && mounted) {
+        setState(() => _estadoMasterSvr =
+            'índice cerrado: poné su clave al iniciar para leer la master srv');
+      }
       return;
     }
     try {
-      final filas = await Indice.servidoresP2P(pass);
+      final filas = await Indice.servidoresP2P();
       final servidores = [
         for (final f in filas)
           {
@@ -541,23 +589,72 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         ..._servidores.where((s) => !filas.any((f) =>
             '${f['pub']}' == '${s['pub']}' && '${f['pub']}'.isNotEmpty)),
       ];
-      if (mounted) {
-        setState(() {
-          _servidores = servidores;
-          _aviso = '${filas.length} servidor(es) cargados del índice';
-        });
+      // Primer server CON master: el índice es la fuente de la pass.
+      Map<String, dynamic>? conPin;
+      for (final s in servidores) {
+        if ('${s['pin'] ?? ''}'.isNotEmpty) {
+          conPin = s;
+          break;
+        }
       }
+      final elegido =
+          conPin ?? (servidores.isEmpty ? null : servidores.first);
+      // El índice manda también para el resto del proceso (auto-auth y
+      // verificación de DMs). Solo memoria: app.db no se toca.
+      Settings.instance.p2pServers = servidores;
+      if (!mounted) return;
+      setState(() {
+        _servidores = servidores;
+        if (elegido != null) {
+          final m = '${elegido['pin'] ?? ''}';
+          if (forzar || _pinCtrl.text.trim().isEmpty) {
+            _pinCtrl.text = m;
+          }
+          if (forzar || _accesoCtrl.text.trim().isEmpty) {
+            _accesoCtrl.text = m;
+          }
+        }
+        if (filas.isEmpty) {
+          _estadoMasterSvr = 'sin master srv guardada en el índice';
+        } else if (elegido != null && '${elegido['pin'] ?? ''}'.isNotEmpty) {
+          _estadoMasterSvr = 'master srv cargada del índice';
+        } else {
+          _estadoMasterSvr = 'el índice tiene servidores pero sin master srv';
+        }
+        _aviso = silencioso
+            ? null
+            : '${filas.length} servidor(es) cargados del índice';
+      });
+      // Con master en memoria: identidad Pkarr/Nostr (sus pub se ven acá).
+      if (_pinCtrl.text.trim().isNotEmpty) {
+        unawaited(_asegurarIdentidad());
+      }
+      // Y el WS escuchando, igual que al abrir el índice en Moldes.
+      if (!_p2p.escuchando && !_p2p.conectado) unawaited(_escuchar());
     } catch (e) {
-      if (mounted) setState(() => _aviso = 'ERROR índice: $e');
+      if (mounted && !silencioso) {
+        setState(() => _aviso = 'ERROR índice: $e');
+      }
     }
   }
 
   Future<void> _revocarServidor() async {
     final i = _servidorSel;
     if (i == null || i >= _servidores.length) return;
+    final quitado = _servidores[i];
     final servidores = [..._servidores]..removeAt(i);
     Settings.instance.p2pServers = servidores;
-    await Settings.instance.save();
+    // La copia persistente está en index.db: se borra de ahí también,
+    // con la sesión ya abierta (sin volver a pedir la pass).
+    if (Indice.desbloqueado) {
+      try {
+        await Indice.quitarServidorP2P(
+          nombre: '${quitado['nombre'] ?? ''}',
+        );
+      } catch (e) {
+        if (mounted) setState(() => _aviso = 'ERROR índice: $e');
+      }
+    }
     if (mounted) {
       setState(() {
         _servidores = servidores;
@@ -569,7 +666,17 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   /// Arranca la identidad si hay master en algún lado (campo, server por
   /// pub o cualquier guardado): sin esto Pkarr/Nostr quedan en "—".
   Future<void> _asegurarIdentidad() async {
-    if (IdentidadP2P.instancia.activo) return;
+    if (IdentidadP2P.instancia.activo) {
+      // Ya corre: refrescar pub en pantalla (pudo arrancarla Moldes).
+      if (mounted) {
+        setState(() {
+          _anunciando = true;
+          _pkarrPub = IdentidadP2P.instancia.pkarrPub;
+          _npub = IdentidadP2P.instancia.npub;
+        });
+      }
+      return;
+    }
     var master = _pinCtrl.text.trim();
     if (master.isEmpty) {
       final pub = _p2p.serverPub;
@@ -584,6 +691,16 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     }
     if (master.isEmpty) {
       for (final s in Settings.instance.p2pServers) {
+        final p = '${s['pin'] ?? ''}';
+        if (p.isNotEmpty) {
+          master = p;
+          break;
+        }
+      }
+    }
+    if (master.isEmpty) {
+      // Los cargados del índice pueden no estar todavía en Settings.
+      for (final s in _servidores) {
         final p = '${s['pin'] ?? ''}';
         if (p.isNotEmpty) {
           master = p;
@@ -696,37 +813,49 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   /// Al tipear no se escribe en cada tecla: se espera 800 ms.
   void _programarGuardadoMaster() {
     _guardarTimer?.cancel();
+    if (mounted) {
+      setState(() => _estadoMasterSvr = 'guardando master srv…');
+    }
     _guardarTimer = Timer(const Duration(milliseconds: 800), () {
       unawaited(_guardarMasterAuto());
     });
   }
 
-  /// Guarda la master directo en index.db (tabla p2p_servers), sin pasar
-  /// por app.db. Sin pass del índice en esta sesión no persiste.
+  /// Guarda la master del servidor ("master srv") en index.db
+  /// (tabla p2p_servers). La pass del índice ya está en memoria.
   Future<void> _guardarMasterAuto() async {
-    final master = _pinCtrl.text.trim();
-    if (master.isEmpty) return;
+    final masterSvr = _pinCtrl.text.trim();
+    if (masterSvr.isEmpty) return;
     final pub = _p2p.serverPub;
+    final sel = (_servidorSel != null &&
+            _servidorSel! >= 0 &&
+            _servidorSel! < _servidores.length)
+        ? _servidorSel
+        : null;
     var hay = false;
     String? nombreGuardar;
     final servidores = <Map<String, dynamic>>[];
-    for (final s in _servidores) {
+    for (var i = 0; i < _servidores.length; i++) {
+      final s = _servidores[i];
       final spub = '${s['pub'] ?? ''}';
       final esEste = !hay &&
-          ((pub.isNotEmpty && spub == pub) ||
+          (i == sel ||
+              (pub.isNotEmpty && spub == pub) ||
               (pub.isEmpty && spub.isEmpty) ||
               (pub.isNotEmpty &&
                   spub.isEmpty &&
-                  '${s['pin'] ?? ''}' == master));
+                  '${s['pin'] ?? ''}' == masterSvr));
       if (esEste) {
         hay = true;
-        nombreGuardar = _serverName.isNotEmpty
-            ? _serverName
-            : '${s['nombre'] ?? 'server'}';
+        // Se conserva el nombre guardado: es la clave de la fila.
+        final n = '${s['nombre'] ?? ''}';
+        nombreGuardar = n.isNotEmpty
+            ? n
+            : (_serverName.isNotEmpty ? _serverName : 'server');
         servidores.add({
           ...s,
           'nombre': nombreGuardar,
-          'pin': master,
+          'pin': masterSvr,
           if (pub.isNotEmpty) 'pub': pub,
         });
       } else if (pub.isEmpty && spub.isEmpty) {
@@ -740,27 +869,19 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       nombreGuardar = _serverName.isNotEmpty ? _serverName : 'server';
       servidores.add({
         'nombre': nombreGuardar,
-        'pin': master,
+        'pin': masterSvr,
         'pub': pub,
       });
     }
+    // Memoria del proceso: auto-auth y verificación de DMs usan esto.
+    Settings.instance.p2pServers = servidores;
     if (mounted) setState(() => _servidores = servidores);
-    final pass = widget.passIndice;
-    if (pass == null || pass.isEmpty) return;
-    try {
-      await Indice.guardarServidorP2P(
-        pass: pass,
-        nombre: nombreGuardar ?? 'server',
-        master: master,
-        acceso: master,
-        pub: pub,
-        npub: _p2p.serverNpub,
-      );
-    } catch (e) {
-      if (mounted) {
-        setState(() => _aviso = 'ERROR guardando master en indice: $e');
-      }
-    }
+    await _persistirMasterSvr(
+      masterSvr: masterSvr,
+      pub: pub,
+      npub: _p2p.serverNpub,
+      nombre: nombreGuardar ?? 'server',
+    );
   }
 
   void _listar() {
@@ -1347,24 +1468,60 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                   style: TextStyle(color: Paleta.suave(context))),
             ])
           else
-            Row(children: [
-              Expanded(
-                child: TextField(
-                  controller: _pinCtrl,
-                  obscureText: true,
-                  onChanged: (_) => _programarGuardadoMaster(),
-                  decoration: const InputDecoration(
-                    labelText: 'Master (una sola pass)',
-                    border: OutlineInputBorder(),
-                    isDense: true,
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _pinCtrl,
+                    obscureText: true,
+                    onChanged: (_) => _programarGuardadoMaster(),
+                    decoration: const InputDecoration(
+                      labelText: 'Master srv',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
                   ),
                 ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: !_p2p.conectado ? null : _autenticar,
+                  icon: const Icon(Icons.login_rounded, size: 18),
+                  label: const Text('Entrar'),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              Text(
+                _estadoMasterSvr.isNotEmpty
+                    ? _estadoMasterSvr
+                    : (Indice.desbloqueado
+                        ? 'tocá Cargar para leer la master srv del índice'
+                        : 'índice cerrado: poné su clave al iniciar'),
+                style: TextStyle(
+                  fontSize: 11,
+                  color:
+                      _estadoMasterSvr.startsWith('NO') ||
+                              _estadoMasterSvr.startsWith('ERROR')
+                          ? Colors.red
+                          : Paleta.suave(context),
+                ),
               ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                onPressed: !_p2p.conectado ? null : _autenticar,
-                icon: const Icon(Icons.login_rounded, size: 18),
-                label: const Text('Entrar'),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton.icon(
+                      onPressed: _recargarMasterSvr,
+                      icon: const Icon(Icons.download_rounded, size: 16),
+                      label: const Text('Cargar'),
+                    ),
+                    TextButton.icon(
+                      onPressed: _guardarMasterSvrAhora,
+                      icon: const Icon(Icons.save_rounded, size: 16),
+                      label: const Text('Guardar'),
+                    ),
+                  ],
+                ),
               ),
             ]),
           const SizedBox(height: 10),

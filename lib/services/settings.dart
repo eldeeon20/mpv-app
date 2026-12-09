@@ -24,15 +24,13 @@ class Settings {
   /// Partes crudas de Telegram a conservar en disco (0 = sin caché).
   int tgPartesCacheMax = 100;
 
-  /// Claves guardadas de Pkarr y Nostr (secretos en hex, cifrados junto
-  /// con el resto en app.db).
-  List<Map<String, dynamic>> pkarrKeys = [];
-  List<Map<String, dynamic>> nostrKeys = [];
-
-  /// Servidores del enchufe P2P: [{url, pin}].
+  /// Servidores del enchufe P2P SOLO en memoria: [{nombre, pin, pub, npub}].
+  /// La única copia persistente está en `indice.db` (tabla `p2p_servers`,
+  /// cifrada). app.db no guarda servidores, claves P2P ni ningún pass.
   List<Map<String, dynamic>> p2pServers = [];
 
   /// Última URL WAN alcanzable del WS (para responder por Nostr).
+  /// Solo en memoria: se recalcula al escuchar, no va a app.db.
   String p2pUltimaWan = '';
 
   /// Clave del archivo `app.db`. Ya no cifra valores nuevos de Settings;
@@ -109,25 +107,15 @@ class Settings {
       mediaShowUri = map['mediaShowUri'] as bool? ?? false;
       themeMode = (map['themeMode'] as int?) ?? 0;
       tgPartesCacheMax = (map['tgPartesCacheMax'] as num?)?.toInt() ?? 100;
-      if (map['pkarrKeys'] is List) {
-        pkarrKeys = map['pkarrKeys']
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
+      // app.db solo guarda configuración de la app. Nada de servidores,
+      // claves P2P ni passes: si quedó alguna clave vieja, se ignora y se
+      // borra al reescribir el ajuste.
+      if (map.containsKey('p2pServers') ||
+          map.containsKey('p2pUltimaWan') ||
+          map.containsKey('pkarrKeys') ||
+          map.containsKey('nostrKeys')) {
+        needsMigration = true;
       }
-      if (map['nostrKeys'] is List) {
-        nostrKeys = map['nostrKeys']
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-      }
-      if (map['p2pServers'] is List) {
-        p2pServers = map['p2pServers']
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-      }
-      p2pUltimaWan = '${map['p2pUltimaWan'] ?? ''}';
       if (needsMigration) save();
       return true;
     } catch (_) {
@@ -141,10 +129,6 @@ class Settings {
         'mediaShowUri': mediaShowUri,
         'themeMode': themeMode,
         'tgPartesCacheMax': tgPartesCacheMax,
-        'pkarrKeys': pkarrKeys,
-        'nostrKeys': nostrKeys,
-        'p2pServers': p2pServers,
-        'p2pUltimaWan': p2pUltimaWan,
       };
       final plain = utf8.encode(jsonEncode(map));
       await AppDb.guardar('ajustes', Uint8List.fromList(plain));

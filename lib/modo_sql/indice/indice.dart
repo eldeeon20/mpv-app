@@ -49,6 +49,17 @@ class Indice {
   /// Sumidero de avisos (lo viejo y lo automático se loguea siempre).
   static void Function(String s)? log;
 
+  /// Pass del índice de ESTA sesión: se pone una vez al desbloquearlo y
+  /// queda en memoria (nunca en disco). Las demás pantallas operan con
+  /// `pass: ''` y reutilizan esta. No confundir con la master del server.
+  static String _passSesion = '';
+
+  /// true si el índice ya se desbloqueó en este proceso.
+  static bool get desbloqueado => _passSesion.isNotEmpty;
+
+  /// La pass de la sesión ('' si todavía no se desbloqueó).
+  static String get passSesion => _passSesion;
+
   static Future<File> _file() async {
     final carpeta = await MediaBase.carpetaMoldes();
     return File('${carpeta.path}/$archivo');
@@ -301,7 +312,10 @@ class Indice {
   /// por página, nunca hay nada en claro fuera del proceso.
   /// Crea o migra del formato viejo (GCM entero) una sola vez.
   static Future<CajaSql> _caja(String pass) async {
-    if (pass.isEmpty) {
+    // Sin pass explícita se usa la del índice ya desbloqueado en esta
+    // sesión: así el server/moldes no vuelven a pedirla.
+    final clave = pass.isNotEmpty ? pass : _passSesion;
+    if (clave.isEmpty) {
       throw ArgumentError('índice: poné su propia clave');
     }
     final f = await _file();
@@ -309,7 +323,7 @@ class Indice {
     final caja = CajaSql();
     if (await f.exists()) {
       try {
-        await caja.abrirRuta(f.path, clave: pass);
+        await caja.abrirRuta(f.path, clave: clave);
         _tabla(caja.db);
 
         return caja;
@@ -317,9 +331,9 @@ class Indice {
         caja.cerrar();
       }
       // No abrió con clave: formato viejo GCM → se migra una vez.
-      await _migrarLegacy(pass, f);
+      await _migrarLegacy(clave, f);
     }
-    await caja.abrir('indice', carpeta: carpeta.path, clave: pass);
+    await caja.abrir('indice', carpeta: carpeta.path, clave: clave);
     _tabla(caja.db);
 
     return caja;
@@ -406,14 +420,20 @@ class Indice {
   /// Borra el `.mlc` viejo si quedó (la `catalogo.db` vieja se adopta
   /// en `_origen`, no se borra: el primer guardado ya escribe nuevo).
   static Future<void> asegurar(String pass) async {
-    if (pass.isEmpty) return;
+    // Desbloqueo de sesión: la pass se recuerda en memoria y el resto de
+    // la app (server incluido) opera sin volver a pedirla.
+    final clave = pass.isNotEmpty ? pass : _passSesion;
+    if (clave.isEmpty) return;
     try {
       final carpeta = await MediaBase.carpetaMoldes();
       final mlc = File('${carpeta.path}/$_viejoMlc');
       if (await mlc.exists()) await mlc.delete();
     } catch (_) {}
-    final caja = await _caja(pass);
+    final caja = await _caja(clave);
     caja.cerrar();
+    // Recién con el archivo abierto queda como pass de la sesión: una
+    // clave mala no deja el índice "desbloqueado" de mentira.
+    _passSesion = clave;
   }
 
   /// El índice guarda las rutas como pista, pero el .mld/.db puede estar en
@@ -1192,7 +1212,7 @@ class Indice {
 
   /// Guarda (o pisa) un servidor P2P para reconectar y autenticar solo.
   static Future<void> guardarServidorP2P({
-    required String pass,
+    String pass = '',
     required String nombre,
     required String master,
     required String acceso,
@@ -1222,7 +1242,7 @@ class Indice {
   }
 
   static Future<List<Map<String, Object?>>> servidoresP2P(
-      String pass) async {
+      [String pass = '']) async {
     final caja = await _caja(pass);
     try {
       return caja.db.select(
@@ -1234,7 +1254,7 @@ class Indice {
   }
 
   static Future<void> quitarServidorP2P({
-    required String pass,
+    String pass = '',
     required String nombre,
   }) async {
     final caja = await _caja(pass);

@@ -976,9 +976,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
             style: TextStyle(fontSize: 11)),
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () => Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => ServidorP2PScreen(
-                passIndice:
-                    _indiceCtrl.text.isEmpty ? null : _indiceCtrl.text))),
+            builder: (_) => const ServidorP2PScreen())),
       ),
     );
   }

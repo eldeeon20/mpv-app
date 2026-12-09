@@ -213,9 +213,12 @@ extension MoldesCrudExt on _MediaBlockScreenState {
             '${f['master'] ?? ''}' == master)) {
           continue;
         }
+        final nombre = '${s['nombre'] ?? ''}';
         await Indice.guardarServidorP2P(
           pass: pass,
-          nombre: '${s['nombre'] ?? pub.isNotEmpty ? pub : 'server'}',
+          nombre: nombre.isNotEmpty
+              ? nombre
+              : (pub.isNotEmpty ? pub : 'server'),
           master: master,
           acceso: master,
           pub: pub,
@@ -223,6 +226,19 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         );
       }
       filas = await Indice.servidoresP2P(pass);
+      // WS en escucha automática PRIMERO: el server se conecta solo, haya
+      // o no filas en p2p_servers (sin abrir la ventana ni tocar Escuchar).
+      if (!MediaBlockP2P.instancia.escuchando &&
+          !MediaBlockP2P.instancia.conectado) {
+        try {
+          final puerto = _puertoWsGuardado();
+          await MediaBlockP2P.instancia.escuchar(puerto);
+          _add('· WS escuchando en $puerto (esperando al server)');
+          unawaited(_publicarWanAuto(puerto));
+        } catch (e) {
+          _add('✗ WS escuchar: $e');
+        }
+      }
       if (filas.isEmpty) return;
       // El índice manda: la pantalla del server lee de acá.
       Settings.instance.p2pServers = [
@@ -235,19 +251,6 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           },
       ];
       // Sin save(): la master vive en index.db, no en app.db.
-      // WS en escucha automática: el server se conecta solo (sin abrir
-      // la ventana ni tocar Escuchar).
-      if (!MediaBlockP2P.instancia.escuchando &&
-          !MediaBlockP2P.instancia.conectado) {
-        try {
-          final puerto = _puertoWsGuardado();
-          await MediaBlockP2P.instancia.escuchar(puerto);
-          _add('· WS escuchando en $puerto (esperando al server)');
-          unawaited(_publicarWanAuto(puerto));
-        } catch (e) {
-          _add('✗ WS escuchar: $e');
-        }
-      }
       var master = '';
       for (final f in filas) {
         final m = '${f['master'] ?? ''}';
