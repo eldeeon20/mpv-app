@@ -1068,7 +1068,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
         accountId: p2p.nombreServidor.isEmpty
             ? 'server'
             : p2p.nombreServidor,
-        repo: p2p.nombreServidor.isEmpty ? 'server' : p2p.nombreServidor,
+        repo: '',
         mldSize: await mld.length(),
         sqlSize: sqlSize,
       );
@@ -1093,7 +1093,9 @@ extension HfFlujosExt on _MediaBlockScreenState {
       Map<String, dynamic>? elegido;
       ConexionP2P? conexion;
       for (final d in destinos) {
-        final repoSrv = '${d['repo'] ?? ''}';
+        final repoSrv = '${d['repo'] ?? ''}'.isNotEmpty
+            ? '${d['repo']}'
+            : '${d['account_id'] ?? ''}';
         for (final c in p2p.conexiones.values) {
           if (repoSrv.isNotEmpty && c.nombre == repoSrv && c.autenticado) {
             elegido = d;
@@ -1104,7 +1106,9 @@ extension HfFlujosExt on _MediaBlockScreenState {
         if (conexion != null) break;
       }
       elegido ??= destinos.first;
-      final repoSrv = '${elegido['repo'] ?? ''}';
+      final repoSrv = '${elegido['repo'] ?? ''}'.isNotEmpty
+          ? '${elegido['repo']}'
+          : '${elegido['account_id'] ?? ''}';
       if (conexion == null) {
         _add('· "$nombre" solo lo tiene el server "$repoSrv": '
             'ponelo en línea');

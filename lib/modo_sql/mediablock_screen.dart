@@ -947,7 +947,9 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
             builder: (context, snapSrv) {
               final ds = snapSrv.data;
               if (ds == null || ds.isEmpty) return const SizedBox.shrink();
-              final repoSrv = '${ds.first['repo'] ?? ''}';
+              final repoSrv = '${ds.first['repo'] ?? ''}'.isNotEmpty
+                  ? '${ds.first['repo']}'
+                  : '${ds.first['account_id'] ?? ''}';
               return Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: FilledButton.tonalIcon(
