@@ -13,7 +13,7 @@ Protocolo del WebSocket (texto = JSON; binario = datos de la operación
 activa):
 
     {"op":"auth","pin":"4821"}          -> {"ok":true} | cierra
-    {"op":"list"}                      -> {"ok":true,"files":[{name,size,mtime}]}
+    {"op":"list"}                      -> {"op":"list","files":[{name,size,mtime}]}
     {"op":"stat","name":"abc.mld"}      -> {"ok":true,"size":N}
     {"op":"put","name":"abc.mld","size":N}  -> {"op":"put_ready"}
           luego N bytes binarios; el server responde {"op":"put_ok"} al final
@@ -176,11 +176,13 @@ class Sesion:
     """Una conexión WebSocket autenticada con su estado de operación."""
 
     def __init__(self, ws, almacen: Almacen, master: str, acceso: str,
-                 nombre: str = "server", llave=None):
+                 nombre: str = "server", llave=None, sesiones=None):
         self.ws = ws
         self.almacen = almacen
         self.nombre = nombre
         self.llave = llave
+        # Sesiones vivas (para avisar cambios a las demás apps).
+        self.sesiones = sesiones if sesiones is not None else set()
         # master: autoriza la conexión. acceso: autoriza los datos
         # (se elige por sesión y el cliente la manda en el auth).
         self.master = master
@@ -195,6 +197,18 @@ class Sesion:
     async def enviar_binario(self, datos: bytes):
         for i in range(0, len(datos), TAM_CHUNK):
             await self.ws.send_bytes(datos[i:i + TAM_CHUNK])
+
+    async def _avisar_cambio(self, nombre_archivo: str):
+        """Avisa a las DEMÁS sesiones que cambió un archivo: otra app
+        refresca su lista sola (sin loop: la respuesta list no lleva ok)."""
+        for otra in list(self.sesiones):
+            if otra is self or not otra.autenticado:
+                continue
+            try:
+                await otra.enviar_json(
+                    {"op": "changed", "name": nombre_archivo})
+            except Exception:
+                pass
 
     async def _fallo(self, motivo: str):
         self.intentos += 1
@@ -220,10 +234,13 @@ class Sesion:
         if self.escritor is not None:
             self.escritor.agregar(datos)
             if self.escritor.escrito >= self.escritor.tamano:
+                nombre_archivo = self.escritor.ruta.name
                 ok = self.escritor.cerrar()
                 self.escritor = None
                 await self.enviar_json(
                     {"op": "put_ok" if ok else "put_error"})
+                if ok:
+                    await self._avisar_cambio(nombre_archivo)
         else:
             await self.enviar_json({"ok": False, "error": "binario inesperado"})
 
@@ -259,8 +276,10 @@ class Sesion:
             return
 
         if op == "list":
+            # Sin "ok": si llevara ok, la app lo tomaba como auth-ok y
+            # pedía otra lista en loop.
             await self.enviar_json(
-                {"ok": True, "files": self.almacen.listar()})
+                {"op": "list", "files": self.almacen.listar()})
         elif op == "stat":
             await self.enviar_json(
                 {"ok": True, "size": self.almacen.tamano(cmd["name"])})
@@ -291,6 +310,7 @@ class Sesion:
         elif op == "del":
             self.almacen.borrar(cmd["name"])
             await self.enviar_json({"ok": True})
+            await self._avisar_cambio(cmd["name"])
         elif op == "migrar":
             await self._migrar(cmd)
         else:
@@ -350,7 +370,10 @@ async def conectar(url: str, almacen: Almacen, master: str,
     async with aiohttp.ClientSession() as sesion_http:
         async with sesion_http.ws_connect(url) as ws:
             print(f"[ws] conectado a {url}", flush=True)
-            sesion = Sesion(ws, almacen, master, acceso, nombre, llave)
+            sesiones: set = set()
+            sesion = Sesion(ws, almacen, master, acceso, nombre, llave,
+                            sesiones=sesiones)
+            sesiones.add(sesion)
             id_pend = leer_id_pendiente()
             if id_pend:
                 await ws.send_str(json.dumps({"op": "id", "id": id_pend}))
@@ -372,6 +395,7 @@ async def servidor(almacen: Almacen, master: str, acceso: str,
                    puerto: int, nombre: str = "server", llave=None,
                    npub: str | None = None):
     activas: set = set()
+    sesiones: set = set()
 
     async def ws_handler(request):
         ws = web.WebSocketResponse(max_msg_size=0)
@@ -386,7 +410,9 @@ async def servidor(almacen: Almacen, master: str, acceso: str,
         print(f"[ws] cliente conectado ({len(activas)}/{MAX_CONEXIONES})",
               flush=True)
         try:
-            sesion = Sesion(ws, almacen, master, acceso, nombre, llave)
+            sesion = Sesion(ws, almacen, master, acceso, nombre, llave,
+                            sesiones=sesiones)
+            sesiones.add(sesion)
             id_pend = leer_id_pendiente()
             if id_pend:
                 await ws.send_str(json.dumps({"op": "id", "id": id_pend}))
@@ -401,6 +427,7 @@ async def servidor(almacen: Almacen, master: str, acceso: str,
             if sesion.escritor is not None:
                 sesion.escritor.abortar()
         finally:
+            sesiones.discard(locals().get("sesion"))
             activas.discard(ws)
             print(f"[ws] cliente desconectado ({len(activas)}/{MAX_CONEXIONES})",
                   flush=True)

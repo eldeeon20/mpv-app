@@ -214,6 +214,12 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       }
       // Ojo: la respuesta de `list` también trae ok:true. Sin este corte,
       // cada lista disparaba otra lista (loop que congela la pantalla).
+      if (m['op'] == 'changed') {
+        // Otra app cambió algo en el server: refrescar sí o sí
+        // (manual = salta el tope de 30 s; la lista no trae ok, no hay loop).
+        _listar(manual: true);
+        return;
+      }
       if (m['ok'] == true && m['files'] == null) {
         final eraEsperando = _esperandoAuth;
         _p2p.autenticado = true;
