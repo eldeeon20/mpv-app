@@ -269,12 +269,25 @@ class Sesion:
                 cmd["name"], int(cmd["size"]))
             await self.enviar_json({"op": "put_ready"})
         elif op == "get":
-            datos = self.almacen.leer(
-                cmd["name"], int(cmd.get("start", 0)),
-                int(cmd.get("length", 0)))
+            # Por rangos y en streaming: nunca todo el blob en memoria.
+            ruta = self.almacen._ruta(cmd["name"])
+            inicio = int(cmd.get("start", 0))
+            largo = int(cmd.get("length", 0))
+            tam = ruta.stat().st_size
+            if largo <= 0:
+                largo = max(0, tam - inicio)
+            largo = min(largo, max(0, tam - inicio))
             await self.enviar_json(
-                {"op": "get_ready", "length": len(datos)})
-            await self.enviar_binario(datos)
+                {"op": "get_ready", "length": largo})
+            with ruta.open("rb") as f:
+                f.seek(inicio)
+                restante = largo
+                while restante > 0:
+                    trozo = f.read(min(TAM_CHUNK, restante))
+                    if not trozo:
+                        break
+                    await self.ws.send_bytes(trozo)
+                    restante -= len(trozo)
         elif op == "del":
             self.almacen.borrar(cmd["name"])
             await self.enviar_json({"ok": True})

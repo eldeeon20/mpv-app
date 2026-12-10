@@ -58,6 +58,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   bool _esperandoAuth = false;
   bool _ocupado = false;
   List<Map<String, dynamic>> _archivos = [];
+  DateTime? _ultimaLista;
 
   @override
   void initState() {
@@ -387,7 +388,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         if (mounted) setState(() => _aviso = 'ERROR enviando: $e');
       }
     }
-    _listar();
+    _listar(manual: true);
   }
 
   /// Trae un archivo remoto a Documentos ([nombreFijo] = desde la lista).
@@ -962,13 +963,23 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     unawaited(_asegurarIdentidad());
   }
 
-  void _listar() {
+  void _listar({bool manual = false}) {
+    // Tope de refresco: automático máx. cada 30 s (el botón siempre).
+    // Sin esto, cada ok disparaba otra lista y la UI quedaba en loop.
+    final ahora = DateTime.now();
+    if (!manual &&
+        _ultimaLista != null &&
+        ahora.difference(_ultimaLista!) < const Duration(seconds: 30)) {
+      return;
+    }
+    _ultimaLista = ahora;
     _p2p.enviar({'op': 'list'});
   }
 
   void _borrar(String nombre) {
     _p2p.enviar({'op': 'del', 'name': nombre});
-    Future<void>.delayed(const Duration(milliseconds: 400), _listar);
+    Future<void>.delayed(
+        const Duration(milliseconds: 400), () => _listar(manual: true));
   }
 
   /// Sube los moldes+SQL del server a HF/Kaggle: los tokens se cifran con
@@ -1168,7 +1179,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
                   _detalle = true;
                   _menu = false;
                 });
-                if (c.autenticado) _listar();
+                if (c.autenticado) _listar(manual: true);
               },
             ),
           ),
@@ -1215,7 +1226,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       const SizedBox(height: 10),
       Row(children: [
         FilledButton.tonalIcon(
-          onPressed: _autenticado ? _listar : null,
+          onPressed: _autenticado ? () => _listar(manual: true) : null,
           icon: const Icon(Icons.refresh_rounded, size: 18),
           label: const Text('Listar moldes'),
         ),

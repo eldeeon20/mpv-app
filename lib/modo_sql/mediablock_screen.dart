@@ -98,6 +98,8 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   // Moldes + abierto (server tonto + filas de TU sql).
   List<MoldeInfo> _moldes = [];
   MoldeInfo? _infoAbierta;
+  String? _srvCacheNombre;
+  Future<List<Map<String, Object?>>>? _srvCacheFut;
   List<FichaArchivo> _filas = [];
 
   /// Filas ya filtradas EN SQL (LIKE). null = sin filtro o fallback RAM.
@@ -370,6 +372,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   /// Entradas crudas del índice (para el panel admin).
   /// + en HF por molde (repo+versión: lo que ya está subido).
   final Map<String, ({String repo, int version})> _hfInfo = {};
+  final Map<String, String> _serverInfoPorMolde = {};
   final Set<String> _telegramBotMoldes = {};
   final Map<String, Map<String, Object?>> _entradas = {};
   final Map<String, String> _carpetaPorMolde = {};
@@ -873,6 +876,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
       onAbrir: _abrirMolde,
       onBorrar: _borrarMolde,
       hfInfo: _hfInfo,
+      serverInfo: _serverInfoPorMolde,
       telegramBotMoldes: _telegramBotMoldes,
       // Grid/lista no borran: eso es de la pestaña Moldes.
       conBorrar: false,
@@ -896,8 +900,19 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     );
   }
 
-  /// Botón para bajar el molde completo y su SQL a disco cuando el
-  /// `.mld` local no existe (solo usa el file_id guardado en el índice).
+  Future<List<Map<String, Object?>>> _destinosServerDe(String nombre) {
+    if (_srvCacheNombre != nombre) {
+      _srvCacheNombre = nombre;
+      _srvCacheFut = Indice.destinosMolde(
+          pass: _indiceCtrl.text,
+          nombre: nombre,
+          provider: 'p2p_server');
+    }
+    return _srvCacheFut!;
+  }
+
+  /// Botones para bajar el molde completo y su SQL a disco cuando el
+  /// `.mld` local no existe: Telegram o el server que lo tiene registrado.
   Widget _botonBajarMoldeLocal() {
     final info = _infoAbierta;
     if (info == null || info.ruta.startsWith('hf://')) {
@@ -910,22 +925,42 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
             snap.data == true) {
           return const SizedBox.shrink();
         }
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: FilledButton.tonalIcon(
-            onPressed: () async {
-              try {
-                await _telegramBajarTodoLocal(nombre: info.nombre);
-                if (mounted) setState(() {});
-              } catch (e) {
-                _add('✗ bajar molde local: $e');
-              }
-            },
-            icon: const Icon(Icons.cloud_download_rounded, size: 16),
-            label: const Text('Descargar molde a local',
-                style: TextStyle(fontSize: 11)),
+        return Column(children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: FilledButton.tonalIcon(
+              onPressed: () async {
+                try {
+                  await _telegramBajarTodoLocal(nombre: info.nombre);
+                  if (mounted) setState(() {});
+                } catch (e) {
+                  _add('✗ bajar molde local: $e');
+                }
+              },
+              icon: const Icon(Icons.cloud_download_rounded, size: 16),
+              label: const Text('Descargar molde a local',
+                  style: TextStyle(fontSize: 11)),
+            ),
           ),
-        );
+          FutureBuilder<List<Map<String, Object?>>>(
+            future: _destinosServerDe(info.nombre),
+            builder: (context, snapSrv) {
+              final ds = snapSrv.data;
+              if (ds == null || ds.isEmpty) return const SizedBox.shrink();
+              final repoSrv = '${ds.first['repo'] ?? ''}';
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: FilledButton.tonalIcon(
+                  onPressed: () => _bajarDeServidorLocal(info.nombre),
+                  icon: const Icon(Icons.dns_rounded, size: 16),
+                  label: Text(
+                      'Bajar de server $repoSrv${ds.length > 1 ? ' (+${ds.length - 1})' : ''}',
+                      style: const TextStyle(fontSize: 11)),
+                ),
+              );
+            },
+          ),
+        ]);
       },
     );
   }
@@ -1285,6 +1320,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
           onAbrir: _abrirMolde,
           onBorrar: _borrarMolde,
           hfInfo: _hfInfo,
+      serverInfo: _serverInfoPorMolde,
           telegramBotMoldes: _telegramBotMoldes,
           carpetas: _carpetaPorMolde,
           aliasPorMolde: _aliasPorMolde,

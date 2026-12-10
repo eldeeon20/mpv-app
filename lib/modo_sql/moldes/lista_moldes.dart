@@ -20,6 +20,9 @@ class ListaMoldes extends StatefulWidget {
 
   /// En HF por molde (repo+versión): lo que ya está subido.
   final Map<String, ({String repo, int version})> hfInfo;
+
+  /// En un server P2P por molde: nombre/etiqueta del server (su id).
+  final Map<String, String> serverInfo;
   final Set<String> telegramBotMoldes;
 
   /// Carpeta del índice por molde ('' = raíz). Sin esto, todo a raíz.
@@ -56,6 +59,7 @@ class ListaMoldes extends StatefulWidget {
     required this.onBorrar,
     this.conBorrar = true,
     this.hfInfo = const {},
+    this.serverInfo = const {},
     this.telegramBotMoldes = const {},
     this.carpetas = const {},
     this.aliasPorMolde = const {},
@@ -366,6 +370,12 @@ class _ListaMoldesState extends State<ListaMoldes> {
               child: Icon(Icons.cloud_done_rounded,
                   size: 15, color: Colors.lightBlueAccent),
             ),
+          if (widget.serverInfo.containsKey(m.nombre))
+            const Padding(
+              padding: EdgeInsets.only(left: 4),
+              child: Icon(Icons.dns_rounded,
+                  size: 15, color: Colors.orangeAccent),
+            ),
           if (widget.telegramBotMoldes.contains(m.nombre))
             const Padding(
               padding: EdgeInsets.only(left: 4),
@@ -375,10 +385,12 @@ class _ListaMoldesState extends State<ListaMoldes> {
         ]),
         subtitle: Text(
             fmtBytes(m.total) +
-                (widget.hfInfo[m.nombre] == null
-                    ? ''
-                    : ' · ☁ ${widget.hfInfo[m.nombre]!.repo} '
-                        'v${widget.hfInfo[m.nombre]!.version}') +
+                (widget.serverInfo[m.nombre] != null
+                    ? ' · server ${widget.serverInfo[m.nombre]}'
+                    : (widget.hfInfo[m.nombre] == null
+                        ? ''
+                        : ' · ☁ ${widget.hfInfo[m.nombre]!.repo} '
+                            'v${widget.hfInfo[m.nombre]!.version}')) +
                 (widget.telegramBotMoldes.contains(m.nombre)
                     ? ' · Telegram Bot'
                     : ''),

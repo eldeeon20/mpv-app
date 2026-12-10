@@ -1063,6 +1063,11 @@ extension HfFlujosExt on _MediaBlockScreenState {
         pass: pass,
         nombre: nombre,
         provider: 'p2p_server',
+        // El server se define por su nombre/etiqueta, no por su hash:
+        // account_id = nombre del server (cada server, su fila).
+        accountId: p2p.nombreServidor.isEmpty
+            ? 'server'
+            : p2p.nombreServidor,
         repo: p2p.nombreServidor.isEmpty ? 'server' : p2p.nombreServidor,
         mldSize: await mld.length(),
         sqlSize: sqlSize,
@@ -1070,6 +1075,62 @@ extension HfFlujosExt on _MediaBlockScreenState {
       _add('✓ "$nombre" subido al servidor');
     } catch (e) {
       _add('✗ subir a servidor: $e');
+    }
+  }
+
+  /// Baja el molde + su SQL desde el server que lo tiene registrado en
+  /// el índice (los servers se definen por su nombre/etiqueta).
+  Future<void> _bajarDeServidorLocal(String nombre) async {
+    final p2p = MediaBlockP2P.instancia;
+    try {
+      final pass = await _passIndice();
+      final destinos = await Indice.destinosMolde(
+          pass: pass, nombre: nombre, provider: 'p2p_server');
+      if (destinos.isEmpty) {
+        _add('✗ "$nombre": ningún server lo tiene registrado');
+        return;
+      }
+      Map<String, dynamic>? elegido;
+      ConexionP2P? conexion;
+      for (final d in destinos) {
+        final repoSrv = '${d['repo'] ?? ''}';
+        for (final c in p2p.conexiones.values) {
+          if (repoSrv.isNotEmpty && c.nombre == repoSrv && c.autenticado) {
+            elegido = d;
+            conexion = c;
+            break;
+          }
+        }
+        if (conexion != null) break;
+      }
+      elegido ??= destinos.first;
+      final repoSrv = '${elegido['repo'] ?? ''}';
+      if (conexion == null) {
+        _add('· "$nombre" solo lo tiene el server "$repoSrv": '
+            'ponelo en línea');
+        if (mounted) {
+          Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => const ServidorP2PScreen()));
+        }
+        return;
+      }
+      p2p.activaId = conexion.clave;
+      final ent = await Indice.entrada(pass: pass, nombre: nombre);
+      final hashMld = '${ent?['hash_mld'] ?? ''}';
+      final hashSql = '${ent?['hash_sql'] ?? ''}';
+      if (hashMld.isEmpty) throw StateError('sin hash_mld en el índice');
+      final mld = await MediaBase.archivoMolde(nombre);
+      _add('· servidor "$repoSrv": bajando $hashMld.mld por rangos…');
+      await p2p.bajarArchivo('$hashMld.mld', mld);
+      if (hashSql.isNotEmpty) {
+        final sql = File(await CreateMoldeSql.rutaDbPropia(nombre));
+        _add('· servidor "$repoSrv": bajando $hashSql.db por rangos…');
+        await p2p.bajarArchivo('$hashSql.db', sql);
+      }
+      _add('✓ "$nombre" bajado del server "$repoSrv"');
+      if (mounted) setState(() {});
+    } catch (e) {
+      _add('✗ bajar de server: $e');
     }
   }
 

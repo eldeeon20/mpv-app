@@ -33,6 +33,7 @@ class ConexionP2P {
   String nombre = '';
   bool certificado = false;
   Completer<String>? _proof;
+  Completer<int>? _statPendiente;
   Future<String>? _certificando;
 
   final _pendientes = <String, Completer<void>>{};
@@ -94,6 +95,10 @@ class ConexionP2P {
         try {
           final json = jsonDecode(texto) as Map<String, dynamic>;
           final op = '${json['op'] ?? ''}';
+          if (_statPendiente != null && json['size'] is num) {
+            _statPendiente!.complete((json['size'] as num).toInt());
+            _statPendiente = null;
+          }
           if (op == 'hello') {
             pub = '${json['pub'] ?? ''}';
             npub = '${json['npub'] ?? npub}';
@@ -253,19 +258,51 @@ class ConexionP2P {
     await fin.future.timeout(const Duration(minutes: 10));
   }
 
-  /// Baja [largo] bytes desde [inicio] del archivo remoto a [destino].
+  /// Tamaño remoto vía `stat` (para pedir por rangos).
+  Future<int> tamanoRemoto(String nombre) async {
+    final c = Completer<int>();
+    _statPendiente = c;
+    enviar({'op': 'stat', 'name': nombre});
+    try {
+      return await c.future.timeout(const Duration(seconds: 15));
+    } finally {
+      if (identical(_statPendiente, c)) _statPendiente = null;
+    }
+  }
+
+  /// Baja [largo] bytes desde [inicio] del archivo remoto a [destino],
+  /// por rangos de 8 MiB (nunca todo de una).
   Future<void> bajarArchivo(String nombre, File destino,
       {int inicio = 0, int? largo}) async {
+    final total = largo ?? await tamanoRemoto(nombre);
+    if (total <= 0) {
+      await destino.writeAsBytes(const <int>[]);
+      return;
+    }
+    const tamRango = 8 * 1024 * 1024;
+    final fin = inicio + total;
+    var pos = inicio;
+    while (pos < fin) {
+      final pedir = fin - pos > tamRango ? tamRango : fin - pos;
+      await _bajarRango(nombre, destino, pos, pedir, anexar: pos > inicio);
+      pos += pedir;
+    }
+  }
+
+  Future<void> _bajarRango(
+      String nombre, File destino, int inicio, int largo,
+      {required bool anexar}) async {
     final listo = Completer<void>();
     _bajadaFin = Completer<void>();
-    _bajada = destino.openWrite();
+    _bajada = destino.openWrite(
+        mode: anexar ? FileMode.append : FileMode.write);
     _bajadaFalta = -1;
     _pendientes['get_ready'] = listo;
     enviar({
       'op': 'get',
       'name': nombre,
       'start': inicio,
-      'length': largo ?? 0,
+      'length': largo,
     });
     await listo.future.timeout(const Duration(seconds: 30));
     await _bajadaFin!.future.timeout(const Duration(minutes: 10));

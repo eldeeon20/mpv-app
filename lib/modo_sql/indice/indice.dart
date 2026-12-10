@@ -511,6 +511,21 @@ class Indice {
             hfToken = '${dest.first['token'] ?? ''}';
           }
         } catch (_) {}
+        // Server P2P: nombre/etiqueta del server con el respaldo más
+        // reciente (el id de la cuenta destino ES ese nombre).
+        var serverRepo = '';
+        try {
+          final destSrv = caja.db.select(
+            'SELECT repo FROM indice_destinos '
+            'WHERE nombre = ? AND provider = ? '
+            "AND COALESCE(repo, '') != '' "
+            'ORDER BY updated_at DESC LIMIT 1;',
+            [nombre, 'p2p_server'],
+          );
+          if (destSrv.isNotEmpty) {
+            serverRepo = '${destSrv.first['repo'] ?? ''}';
+          }
+        } catch (_) {}
         out.add({
           'nombre': nombre,
           'db': sql,
@@ -534,6 +549,7 @@ class Indice {
           'hash_sql': '${r['hash_sql'] ?? ''}',
           'carpeta': '${r['carpeta'] ?? ''}',
           'alias': '${r['alias'] ?? ''}',
+          'server_repo': serverRepo,
         });
       }
       return out;
