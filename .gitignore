@@ -54,3 +54,6 @@ app.*.map.json
 # Nota: rust_builder/android/src/main/jniLibs/*.so y
 # rust_builder/windows/prebuilt/*.dll SÍ se commitean: los deja el
 # workflow "rust-lib" para que "build-app" no compile Rust.
+
+# Logs de builds bajados para diagnosticar (no se commitean)
+log/
