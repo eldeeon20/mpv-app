@@ -159,8 +159,12 @@ class IdentidadP2P {
     final viva = await nostr.gestionNew(nsec: cuenta.nsec);
     _viva = viva;
     try {
-      await viva.addRelays(dmRelays: relaysNostr, readRelays: relaysNostr);
-      await viva.subscribe(nSeconds: 0, nLimit: 50);
+      await viva
+          .addRelays(dmRelays: relaysNostr, readRelays: relaysNostr)
+          .timeout(const Duration(seconds: 8));
+      await viva
+          .subscribe(nSeconds: 0, nLimit: 50)
+          .timeout(const Duration(seconds: 8));
     } catch (_) {
       // Sin relays igual quedan las públicas; el poll reintenta.
     }

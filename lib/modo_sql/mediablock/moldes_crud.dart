@@ -303,13 +303,6 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         return;
       }
       await Indice.asegurar(p);
-      // Índice desbloqueado: Nostr + WS una sola vez por sesión. Reabrir
-      // index.db en cada refresco congela la UI (KDF en el hilo principal).
-      if (!IdentidadP2P.instancia.activo &&
-          !MediaBlockP2P.instancia.hayEscucha &&
-          !MediaBlockP2P.instancia.hayConexion) {
-        unawaited(_identidadDesdeIndice());
-      }
       await _telegramActualizarEstadoIndice();
       final telegram = await Indice.credencialesTelegram(p);
       if (_telegramApiIdCtrl.text.isEmpty) {
@@ -402,6 +395,13 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       // demoraba con clave ajena. Solo índice.
       if (mounted) setState(() {});
       _add('· ${_moldes.length} molde(s) en el índice');
+      // Recién acá (moldes ya cargados): identidad/WS de esta sesión,
+      // sin abrir index.db en paralelo con la carga.
+      if (!IdentidadP2P.instancia.activo &&
+          !MediaBlockP2P.instancia.hayEscucha &&
+          !MediaBlockP2P.instancia.hayConexion) {
+        unawaited(_identidadDesdeIndice());
+      }
       // Un solo molde = se abre solo (sin tap).
       if (auto && _moldes.length == 1 && _infoAbierta == null && mounted) {
         await _abrirMolde(_moldes.first.nombre);

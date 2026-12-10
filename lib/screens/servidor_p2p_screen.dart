@@ -52,6 +52,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   String _estadoMasterSvr = '';
   /// Master con la que está corriendo la identidad (para detectar cambios).
   String _masterAplicada = '';
+  String _masterPersistidaSrv = '';
   bool _conectado = false;
   bool _autenticado = false;
   bool _esperandoAuth = false;
@@ -102,7 +103,11 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       // Solo se relee si no hay lista en memoria: abrir `indice.db` cifrado
       // deriva la clave de sqlite3mc en el hilo de UI y en cada entrada
       // producía el tirón/congelamiento.
-      if (Indice.desbloqueado && _servidores.isEmpty) {
+      if (Indice.desbloqueado &&
+          _servidores.isEmpty &&
+          !IdentidadP2P.instancia.activo &&
+          !_p2p.hayEscucha &&
+          !_p2p.hayConexion) {
         await _cargarDelIndice(silencioso: true);
         if (!mounted) return;
       }
@@ -217,21 +222,24 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         // sola, sin volver a pedirlas. (Sin pisar lo guardado con vacío.)
         final pub = _p2p.serverPub;
         if (pub.isNotEmpty) {
-          final servidores = <Map<String, dynamic>>[
-            for (final s in Settings.instance.p2pServers)
-              if ('${s['pub'] ?? ''}' == pub)
-                {
-                  ...s,
-                  'pin': _pinCtrl.text.trim().isNotEmpty
-                      ? _pinCtrl.text.trim()
-                      : '${s['pin'] ?? ''}',
-                }
-              else
-                s,
-          ];
-          Settings.instance.p2pServers = servidores;
-          unawaited(Settings.instance.save());
+          var cambio = false;
+          final servidores = <Map<String, dynamic>>[];
+          for (final s in Settings.instance.p2pServers) {
+            if ('${s['pub'] ?? ''}' == pub) {
+              final pinNuevo = _pinCtrl.text.trim().isNotEmpty
+                  ? _pinCtrl.text.trim()
+                  : '${s['pin'] ?? ''}';
+              if (pinNuevo != '${s['pin'] ?? ''}') cambio = true;
+              servidores.add({...s, 'pin': pinNuevo});
+            } else {
+              servidores.add(s);
+            }
+          }
           _servidores = servidores;
+          if (cambio) {
+            Settings.instance.p2pServers = servidores;
+            unawaited(Settings.instance.save());
+          }
         }
         setState(() {
           _esperandoAuth = false;
@@ -290,7 +298,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       _aviso = null;
     });
     try {
-      await _p2p.conectar(texto);
+      await _p2p.conectar(texto).timeout(const Duration(seconds: 15));
       if (mounted) setState(() => _conectado = true);
     } catch (e) {
       if (mounted) setState(() => _aviso = 'ERROR: $e');
@@ -332,7 +340,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       });
       // Si el router soporta UPnP, abre el puerto solo.
       try {
-        final ext = await Upnp.abrirPuerto(puerto);
+        final ext = await Upnp.abrirPuerto(puerto)
+            .timeout(const Duration(seconds: 10));
         if (!mounted) return;
         if (ext == null) {
           setState(() => _aviso =
@@ -538,6 +547,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       }
       return;
     }
+    final clavePersistida = '$masterSvr|$pub|$npub|$nombreFinal';
+    if (clavePersistida == _masterPersistidaSrv) return;
     try {
       await Indice.guardarServidorP2P(
         nombre: nombreFinal,
@@ -563,6 +574,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         }
         return;
       }
+      _masterPersistidaSrv = clavePersistida;
       if (mounted) {
         setState(() => _estadoMasterSvr =
             'guardado y verificado en el índice ($nombreFinal)');
