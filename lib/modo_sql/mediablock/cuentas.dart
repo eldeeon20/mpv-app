@@ -29,6 +29,29 @@ extension CuentasExt on _MediaBlockScreenState {
     }
   }
 
+  /// Elimina un server de la lista (`p2p_servers`): no toca sus
+  /// respaldos en `p2p_destinos` (metadatos por nombre de server).
+  Future<void> _eliminarServidorCuentas(Map<String, Object?> s) async {
+    var pass = await _passIndice();
+    if (pass.isEmpty) pass = Indice.passSesion;
+    if (pass.isEmpty) {
+      _add('· ingresá la clave del índice para eliminar servers');
+      return;
+    }
+    final nombre = '${s['nombre'] ?? ''}';
+    if (nombre.isEmpty) return;
+    try {
+      await Indice.quitarServidorP2P(pass: pass, nombre: nombre);
+      Settings.instance.p2pServers
+          .removeWhere((x) => '${x['nombre'] ?? ''}' == nombre);
+      _add('· server "$nombre" eliminado de la lista '
+          '(sus respaldos quedan registrados)');
+      await _refrescarCuentasNube();
+    } catch (e) {
+      _add('✗ eliminar server: $e');
+    }
+  }
+
   Future<void> _crearCuentaNube() async {
     final name = TextEditingController();
     final destination = TextEditingController();
@@ -521,6 +544,11 @@ extension CuentasExt on _MediaBlockScreenState {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 11),
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Eliminar server de la lista',
+                    onPressed: () => _eliminarServidorCuentas(s),
+                    icon: const Icon(Icons.delete_outline_rounded),
                   ),
                 ),
               ),
