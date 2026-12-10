@@ -513,16 +513,16 @@ class Indice {
         } catch (_) {}
         // Server P2P: nombre/etiqueta del server con el respaldo más
         // reciente (el id de la cuenta destino ES ese nombre).
-        var serverRepo = '';
+        var serverNombre = '';
         try {
           final destSrv = caja.db.select(
-            'SELECT account_id AS repo FROM indice_destinos '
+            'SELECT account_id FROM indice_destinos '
             'WHERE nombre = ? AND provider = ? '
             'ORDER BY updated_at DESC LIMIT 1;',
             [nombre, 'p2p_server'],
           );
           if (destSrv.isNotEmpty) {
-            serverRepo = '${destSrv.first['repo'] ?? ''}';
+            serverNombre = '${destSrv.first['account_id'] ?? ''}';
           }
         } catch (_) {}
         out.add({
@@ -548,7 +548,7 @@ class Indice {
           'hash_sql': '${r['hash_sql'] ?? ''}',
           'carpeta': '${r['carpeta'] ?? ''}',
           'alias': '${r['alias'] ?? ''}',
-          'server_repo': serverRepo,
+          'server_nombre': serverNombre,
         });
       }
       return out;

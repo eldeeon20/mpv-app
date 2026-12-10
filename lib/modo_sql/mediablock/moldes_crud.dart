@@ -381,8 +381,8 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         if (repo.isNotEmpty && ver > 0) {
           _hfInfo[nombre] = (repo: repo, version: ver);
         }
-        final srvRepo = '${m['server_repo'] ?? ''}';
-        if (srvRepo.isNotEmpty) _serverInfoPorMolde[nombre] = srvRepo;
+        final srvNombre = '${m['server_nombre'] ?? ''}';
+        if (srvNombre.isNotEmpty) _serverInfoPorMolde[nombre] = srvNombre;
         final pm = '${m['pass'] ?? ''}';
         if (pm.isNotEmpty) _passPorMolde[nombre] = pm;
         final ps = '${m['pass_sql'] ?? ''}';
