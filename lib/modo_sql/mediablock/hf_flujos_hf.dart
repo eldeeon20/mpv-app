@@ -34,6 +34,13 @@ extension MbHfFlujosExt on _MediaBlockScreenState {
         log: _add,
       );
       _add('✓ "$nombre" subido a ${cuenta.nombre} (${cuenta.destino})');
+      await CreateMoldeSql.anotarRespaldo(
+        claveSql: claveSql,
+        molde: nombre,
+        proveedor: 'huggingface',
+        cuenta: cuenta.id,
+        destino: cuenta.destino,
+      );
       await _refrescarMoldes();
     } catch (e) {
       _add('✗ subir "$nombre" a HF: $e');
@@ -66,6 +73,13 @@ extension MbHfFlujosExt on _MediaBlockScreenState {
         nombre: m,
         conIndice: false,
         log: _add,
+      );
+      await CreateMoldeSql.anotarRespaldo(
+        claveSql: _clave,
+        molde: m,
+        proveedor: 'huggingface',
+        cuenta: cuenta.id,
+        destino: cuenta.destino,
       );
       if (mounted) setState(() {});
     } catch (e) {

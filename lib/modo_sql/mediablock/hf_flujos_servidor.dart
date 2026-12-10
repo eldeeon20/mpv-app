@@ -83,6 +83,13 @@ extension MbServidorFlujosExt on _MediaBlockScreenState {
         mldSize: await mld.length(),
         sqlSize: sqlSize,
       );
+      await CreateMoldeSql.anotarRespaldo(
+        claveSql: _passSqlPorMolde[nombre] ?? '${ent?['pass_sql'] ?? ''}',
+        molde: nombre,
+        proveedor: 'servidor',
+        cuenta: p2p.nombreServidor.isEmpty ? 'server' : p2p.nombreServidor,
+        destino: '$hashMld.mld',
+      );
       _add('✓ "$nombre" subido al servidor');
     } catch (e) {
       _add('✗ subir a servidor: $e');

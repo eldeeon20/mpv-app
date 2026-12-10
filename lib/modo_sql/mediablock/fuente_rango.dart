@@ -112,7 +112,18 @@ class FuenteRangoPool {
         );
         return await temp.readAsBytes();
       } finally {
-        await dir.delete(recursive: true);
+        // Windows: el temporal puede seguir ocupado un instante
+        // (cierre del sink de la conexion). Reintentar unas veces
+        // y, si sigue, dejarlo sin tapar el resultado ya leido:
+        // un error de borrado aca perdia los bytes descargados.
+        for (var i = 0; i < 10; i++) {
+          try {
+            await dir.delete(recursive: true);
+            break;
+          } catch (_) {
+            await Future.delayed(const Duration(milliseconds: 50));
+          }
+        }
       }
     });
     _colaServer = trabajo.then<void>(

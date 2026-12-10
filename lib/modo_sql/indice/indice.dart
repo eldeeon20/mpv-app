@@ -134,7 +134,8 @@ class Indice {
         'CREATE TABLE IF NOT EXISTS telegram_bot_config(token TEXT, chat_id TEXT);');
     db.execute(
         'CREATE TABLE IF NOT EXISTS kaggle_config(username TEXT, key TEXT);');
-    // Qué moldes ya se subieron a Kaggle (y con qué slug).
+    // Qué moldes ya se subieron a Kaggle (y con qué slug). Solo el
+    // hecho de la subida: la cuenta vive en la SQL del molde.
     db.execute('CREATE TABLE IF NOT EXISTS kaggle_subidos('
         'molde TEXT PRIMARY KEY, slug TEXT NOT NULL, espacio TEXT, '
         'updated_at INTEGER);');

@@ -590,26 +590,63 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       // Kaggle como fuente de rango si el molde tiene respaldo ahi
       // (credenciales guardadas + entrada en kaggleSubidos).
       try {
-        final cred = datosAbrir.credencialesKaggle;
+        var cred = datosAbrir.credencialesKaggle;
         final subidos = datosAbrir.kaggleSubidos;
         final infoKaggle = subidos[nombre];
-        if (cred.username.isNotEmpty &&
-            cred.key.isNotEmpty &&
-            infoKaggle != null) {
-          fuentesRango.add(FuenteRango(
-            'kaggle',
-            (molde, absoluto, largo) => _kaggle.leerRango(
-              user: cred.username,
-              key: cred.key,
-              owner: cred.username,
-              dataset: infoKaggle.slug,
-              archivo: '$molde.mld',
-              inicio: absoluto,
-              largo: largo,
-            ),
-          ));
-          _add('· remoto Kaggle listo (${infoKaggle.espacio}: '
-              '${infoKaggle.slug}, solo lo no cacheado)');
+        // Donde se subio segun la SQL DEL MOLDE (respaldos): el
+        // dataset puede convivir con el modelo aunque el indice
+        // (que solo marca la subida) quedo en el ultimo espacio.
+        var datasetSlug = '';
+        var datasetCuenta = '';
+        try {
+          for (final r in await CreateMoldeSql.respaldosDe(
+              claveSql: claveSql, molde: nombre)) {
+            if (r.proveedor == 'kaggle' && r.espacio == 'dataset') {
+              datasetSlug = r.destino;
+              datasetCuenta = r.cuenta;
+              break;
+            }
+          }
+        } catch (_) {}
+        if (datasetSlug.isEmpty &&
+            infoKaggle != null &&
+            infoKaggle.espacio == 'dataset') {
+          datasetSlug = infoKaggle.slug;
+        }
+        if (datasetSlug.isNotEmpty) {
+          if (datasetCuenta.isNotEmpty &&
+              datasetCuenta != cred.username) {
+            final cuentas =
+                await Indice.cuentasNube(await _passIndice());
+            for (final c in cuentas) {
+              if (c.proveedor == 'kaggle' && c.destino == datasetCuenta) {
+                cred = (username: c.destino, key: c.token);
+                break;
+              }
+            }
+          }
+          if (cred.username.isNotEmpty && cred.key.isNotEmpty) {
+            final slugDataset = datasetSlug;
+            fuentesRango.add(FuenteRango(
+              'kaggle',
+              (molde, absoluto, largo) => _kaggle.leerRango(
+                user: cred.username,
+                key: cred.key,
+                owner: cred.username,
+                dataset: slugDataset,
+                archivo: '$molde.mld',
+                inicio: absoluto,
+                largo: largo,
+              ),
+            ));
+            _add('· remoto Kaggle listo (dataset: $slugDataset, '
+                'cuenta $datasetCuenta, solo lo no cacheado)');
+          }
+        } else if (infoKaggle != null) {
+          // Un modelo no se sirve por datasets/download (403):
+          // no hay endpoint de rango cargado para ese espacio.
+          _add('⚠ remoto Kaggle no disponible: "${infoKaggle.espacio}" '
+              'no se lee por datasets/download');
         }
       } catch (e) {
         _add('⚠ remoto Kaggle no disponible: $e');

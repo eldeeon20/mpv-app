@@ -86,6 +86,7 @@ extension MbKaggleFlujosExt on _MediaBlockScreenState {
       }
       final cred = (username: sel.destino, key: sel.token);
       final yaSubidos = await Indice.kaggleSubidos(pass);
+      var huboSubida = false;
       for (final nombre in nombres) {
         try {
           final archivo = await MediaBase.archivoMolde(nombre);
@@ -99,10 +100,43 @@ extension MbKaggleFlujosExt on _MediaBlockScreenState {
           final slug = slugBase.length >= 6
               ? slugBase
               : 'mpv-${slugBase.isEmpty ? 'molde' : slugBase}';
-          if (yaSubidos.containsKey(nombre)) {
+          // Aviso previo desde la SQL DEL MOLDE (cuenta + espacio);
+          // sin fila ahi, alcanza la marca del indice (cuenta vieja
+          // desconocida). Misma cuenta+espacio: no se resube.
+          final claveSqlMolde = _passSqlPorMolde[nombre] ??
+              '${(await Indice.entrada(pass: pass, nombre: nombre))?['pass_sql'] ?? ''}';
+          final kgPrevios = <({String proveedor, String cuenta, String destino, String espacio})>[
+            if (claveSqlMolde.isNotEmpty)
+              for (final r in await CreateMoldeSql.respaldosDe(
+                  claveSql: claveSqlMolde, molde: nombre))
+                if (r.proveedor == 'kaggle') r,
+          ];
+          if (kgPrevios.isEmpty && yaSubidos.containsKey(nombre)) {
             final previo = yaSubidos[nombre]!;
-            _add('· Kaggle "$nombre": ya estaba en '
-                '${previo.slug} (${previo.espacio}, se sube igual)');
+            kgPrevios.add((
+              proveedor: 'kaggle',
+              cuenta: '',
+              destino: previo.slug,
+              espacio: previo.espacio,
+            ));
+          }
+          final mismoEspacio =
+              kgPrevios.where((r) => r.espacio == espacio).toList();
+          if (mismoEspacio
+              .any((r) => r.cuenta.isEmpty || r.cuenta == cred.username)) {
+            _add('⚠ Kaggle: esta cuenta (${cred.username}) ya subió '
+                '"$nombre" en $espacio (${mismoEspacio.first.destino}) '
+                '— no se resube');
+            continue;
+          }
+          if (mismoEspacio.isNotEmpty) {
+            _add('· Kaggle: "$nombre" ya está en $espacio de otra '
+                'cuenta (${mismoEspacio.first.cuenta}); esta cuenta '
+                '(${cred.username}) sube el suyo');
+          } else if (kgPrevios.isNotEmpty) {
+            _add('· Kaggle: "$nombre" ya está en '
+                '${kgPrevios.map((r) => '${r.espacio} (${r.destino})').join(', ')}; '
+                'se suma tambien en $espacio');
           }
           final token = await _kaggle.subirArchivo(
             user: cred.username,
@@ -145,6 +179,15 @@ extension MbKaggleFlujosExt on _MediaBlockScreenState {
             }
             await Indice.guardarKaggleSubido(
                 pass: pass, molde: nombre, slug: slug, espacio: 'model');
+            await CreateMoldeSql.anotarRespaldo(
+              claveSql: claveSqlMolde,
+              molde: nombre,
+              proveedor: 'kaggle',
+              cuenta: cred.username,
+              destino: slug,
+              espacio: 'model',
+            );
+            huboSubida = true;
             continue;
           }
           try {
@@ -173,10 +216,23 @@ extension MbKaggleFlujosExt on _MediaBlockScreenState {
           }
           await Indice.guardarKaggleSubido(
               pass: pass, molde: nombre, slug: slug, espacio: 'dataset');
+          await CreateMoldeSql.anotarRespaldo(
+            claveSql: claveSqlMolde,
+            molde: nombre,
+            proveedor: 'kaggle',
+            cuenta: cred.username,
+            destino: slug,
+            espacio: 'dataset',
+          );
+          huboSubida = true;
         } catch (e) {
           _add('✗ Kaggle "$nombre": $e');
         }
       }
+      // Refrescar la lista (icono Kaggle) igual que HF/Telegram:
+      // sin esto el mapa _kaggleInfoPorMolde queda viejo hasta el
+      // proximo refresco manual.
+      if (huboSubida) await _refrescarMoldes();
     } catch (e) {
       _add('✗ Kaggle: $e');
     } finally {

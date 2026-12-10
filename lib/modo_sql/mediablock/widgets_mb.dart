@@ -309,25 +309,31 @@ class MbAjustesAdmin extends StatelessWidget {
       child: ListView(
         controller: host._adminScrollCtrl,
         children: [
-          PanelAdmin(
-            entradas: lista,
-            onMover: host._moverMolde,
-            onEditarRutas: host._editarRutas,
-            cacheBytes: host._cacheBytes,
-            cacheResumen: host._cacheResumen,
-            cacheLimiteKb: host._limiteTrozosKb,
-            onVaciarCache: host._vaciarCache,
-            suave: host._suave,
-            onSuave: (v) => host.mbSetState(() {
-              host._suave = v;
-              host._minis.maxEnVuelo = v ? 2 : 6;
-              // El tope RAM lo pone la memoria libre (suave recorta).
-              host._aplicarTopeRam();
-              host._minis.limpiar();
-            }),
-            hilosEnUso: host._minis.enVuelo,
-            maxHilos: host._minis.maxEnVuelo,
-            scrollable: false,
+          // ListenableBuilder: este panel vive en un dialogo y el
+          // setState de la pantalla de atras no lo reconstruye; el
+          // bump de _cacheVersion (al vaciar) si lo repinta.
+          ListenableBuilder(
+            listenable: host._cacheVersion,
+            builder: (context, _) => PanelAdmin(
+              entradas: lista,
+              onMover: host._moverMolde,
+              onEditarRutas: host._editarRutas,
+              cacheBytes: host._cacheBytes,
+              cacheResumen: host._cacheResumen,
+              cacheLimiteKb: host._limiteTrozosKb,
+              onVaciarCache: host._vaciarCache,
+              suave: host._suave,
+              onSuave: (v) => host.mbSetState(() {
+                host._suave = v;
+                host._minis.maxEnVuelo = v ? 2 : 6;
+                // El tope RAM lo pone la memoria libre (suave recorta).
+                host._aplicarTopeRam();
+                host._minis.limpiar();
+              }),
+              hilosEnUso: host._minis.enVuelo,
+              maxHilos: host._minis.maxEnVuelo,
+              scrollable: false,
+            ),
           ),
         ],
       ),

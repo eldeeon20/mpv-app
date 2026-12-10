@@ -124,7 +124,7 @@ class ConexionP2P {
           }
           if (op == 'get_ready') {
             _bajadaFalta = (json['length'] as num?)?.toInt() ?? 0;
-            if (_bajadaFalta == 0) _terminarBajada();
+            if (_bajadaFalta == 0) unawaited(_terminarBajada());
           }
           if (op == 'put_error') {
             // Sin esto la subida quedaba colgada esperando put_ok.
@@ -168,16 +168,22 @@ class ConexionP2P {
       bajada.add(datos);
       if (_bajadaFalta > 0) {
         _bajadaFalta -= datos.length;
-        if (_bajadaFalta <= 0) _terminarBajada();
+        if (_bajadaFalta <= 0) unawaited(_terminarBajada());
       }
       return;
     }
     _mensajes.add(datos);
   }
 
-  void _terminarBajada() {
-    unawaited(_bajada?.close());
+  Future<void> _terminarBajada() async {
+    // Cerrar (y vaciar) el sink ANTES de completar: quien espera
+    // _bajadaFin lee el destino enseguida y en Windows el archivo
+    // sigue ocupado/incompleto si el close va en segundo plano.
+    final bajada = _bajada;
     _bajada = null;
+    try {
+      await bajada?.close();
+    } catch (_) {}
     if (_bajadaFin != null && !_bajadaFin!.isCompleted) {
       _bajadaFin!.complete();
     }

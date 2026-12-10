@@ -301,7 +301,7 @@ class CreateMoldeSql {
     try {
       final v = caja.db.select('PRAGMA user_version;');
       esquemaListo =
-          v.isNotEmpty && ((v.first['user_version'] as int?) ?? 0) >= 1;
+          v.isNotEmpty && ((v.first['user_version'] as int?) ?? 0) >= 2;
     } catch (_) {}
     if (!esquemaListo) {
       caja.crearTabla(MediaBase.tablaMoldes, {
@@ -369,8 +369,22 @@ class CreateMoldeSql {
         'CREATE UNIQUE INDEX IF NOT EXISTS idx_etiquetas_archivo_id_tag '
         'ON etiquetas_archivo (id, tag);',
       );
+      // Donde se subio este molde, por cuenta: una fila por
+      // proveedor+cuenta+destino/espacio (muchas cuentas por
+      // proveedor conviven). El indice solo marca que se subio.
+      caja.crearTabla('respaldos', {
+        'proveedor': 'TEXT',
+        'cuenta': 'TEXT',
+        'destino': 'TEXT',
+        'espacio': 'TEXT',
+        'updated_at': 'INTEGER',
+      });
+      caja.db.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_respaldos_uniq '
+        'ON respaldos (proveedor, cuenta, espacio, destino);',
+      );
       try {
-        caja.db.execute('PRAGMA user_version = 1;');
+        caja.db.execute('PRAGMA user_version = 2;');
       } catch (_) {}
     }
     if (molde != null) {
@@ -810,6 +824,69 @@ class CreateMoldeSql {
     } finally {
       caja.cerrar();
     }
+  }
+
+  /// Donde se subio este molde, segun SU SQL (tabla `respaldos`):
+  /// una fila por proveedor+cuenta+destino/espacio. El indice solo
+  /// marca que se subio; el detalle por cuenta vive aca.
+  static Future<List<({String proveedor, String cuenta, String destino, String espacio})>>
+      respaldosDe({required String claveSql, required String molde}) async {
+    if (claveSql.isEmpty) return [];
+    try {
+      final caja = await _cajaMolde(claveSql, molde);
+      try {
+        final rs = caja.db.select(
+          'SELECT proveedor, cuenta, destino, espacio FROM respaldos '
+          'ORDER BY proveedor, espacio, cuenta;',
+        );
+        return [
+          for (final r in rs)
+            (
+              proveedor: '${r['proveedor'] ?? ''}',
+              cuenta: '${r['cuenta'] ?? ''}',
+              destino: '${r['destino'] ?? ''}',
+              espacio: '${r['espacio'] ?? ''}',
+            ),
+        ];
+      } finally {
+        caja.cerrar();
+      }
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Anota una subida en la SQL del molde (ver [respaldosDe]).
+  /// No toca el indice: alla solo queda la marca de que se subio.
+  /// Si falla, la subida igual cuenta (el registro es informativo).
+  static Future<void> anotarRespaldo({
+    required String claveSql,
+    required String molde,
+    required String proveedor,
+    required String cuenta,
+    required String destino,
+    String espacio = '',
+  }) async {
+    if (claveSql.isEmpty) return;
+    try {
+      final caja = await _cajaMolde(claveSql, molde);
+      try {
+        caja.db.execute(
+          'INSERT OR REPLACE INTO respaldos'
+          '(proveedor, cuenta, destino, espacio, updated_at) '
+          'VALUES (?, ?, ?, ?, ?);',
+          [
+            proveedor,
+            cuenta,
+            destino,
+            espacio,
+            DateTime.now().millisecondsSinceEpoch,
+          ],
+        );
+      } finally {
+        caja.cerrar();
+      }
+    } catch (_) {}
   }
 
   static Future<List<FichaArchivo>> _filasV4({

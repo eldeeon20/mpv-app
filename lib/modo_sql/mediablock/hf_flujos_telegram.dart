@@ -219,6 +219,13 @@ extension MbTelegramFlujosExt on _MediaBlockScreenState {
       fileId: subidaManifiesto.fileId,
       messageThreadId: thread,
     );
+    await CreateMoldeSql.anotarRespaldo(
+      claveSql: claveSql,
+      molde: nombre,
+      proveedor: 'telegram_bot',
+      cuenta: accountId,
+      destino: chatId,
+    );
     _add('✓ "$nombre": .mld en ${manifest.parts.length} partes, SQL cifrada '
         'y hash.db con sus IDs; indice.db guarda solo el puntero al hash.db');
   }

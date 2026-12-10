@@ -38,6 +38,18 @@ extension MbNubeExt on _MediaBlockScreenState {
           : await Indice.cuentaNube(pass: pass, id: accountId);
       final chatId = '${manifiesto?['chat_id'] ?? ''}';
       final kaggleInfo = (await Indice.kaggleSubidos(pass))[nombre];
+      // Detalle por cuenta segun la SQL DEL MOLDE (tabla respaldos);
+      // el indice solo marca que se subio.
+      final respaldosNube =
+          <({String proveedor, String cuenta, String destino, String espacio})>[];
+      final claveSqlNube =
+          _passSqlPorMolde[nombre] ?? '${ent['pass_sql'] ?? ''}';
+      if (claveSqlNube.isNotEmpty) {
+        respaldosNube.addAll(
+          await CreateMoldeSql.respaldosDe(
+              claveSql: claveSqlNube, molde: nombre),
+        );
+      }
 
       if (!mounted) return;
       final accion = await showDialog<String>(
@@ -96,6 +108,20 @@ extension MbNubeExt on _MediaBlockScreenState {
                           '${d['server'] ?? 'server'} · '
                           '${((d['mld_size'] as num?) ?? 0) ~/ 1024} KB mld'
                           '${((d['sql_size'] as num?) ?? 0) > 0 ? ' + sql' : ''}',
+                        ),
+                      ),
+                  const SizedBox(height: 14),
+                  const Text('Respaldos (SQL del molde)',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  if (respaldosNube.isEmpty)
+                    const Text('Sin respaldos en la SQL del molde.')
+                  else
+                    for (final r in respaldosNube)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          '${r.proveedor} · ${r.cuenta} · ${r.destino}'
+                          '${r.espacio.isEmpty ? '' : ' (${r.espacio})'}',
                         ),
                       ),
                   const SizedBox(height: 16),
@@ -193,6 +219,15 @@ extension MbNubeExt on _MediaBlockScreenState {
           '${r.saltados} ya estaban');
       if (mounted && r.completados.isNotEmpty) {
         setState(() => _selSubir.removeAll(r.completados));
+      }
+      for (final n in r.completados) {
+        await CreateMoldeSql.anotarRespaldo(
+          claveSql: _clave,
+          molde: n,
+          proveedor: 'huggingface',
+          cuenta: cuenta.id,
+          destino: cuenta.destino,
+        );
       }
       await _refrescarMoldes();
     } catch (e) {

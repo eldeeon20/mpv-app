@@ -258,6 +258,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     _adminScrollCtrl.dispose();
     _busquedaGlobalT?.cancel();
     _busquedaGlobalCtrl.dispose();
+    _cacheVersion.dispose();
     _tagFiltroCtrl.dispose();
     _desdeCtrl.dispose();
     _hastaCtrl.dispose();
@@ -516,6 +517,10 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   final Map<String, int> _cacheBytes = {};
   String _cacheResumen = '';
 
+  /// Bump para que el diálogo de Ajustes (que no se reconstruye con
+  /// el setState de la pantalla de atrás) repinte lo de caché.
+  final _cacheVersion = ValueNotifier<int>(0);
+
   /// Total SIEMPRE visible (disco trozos+previas todos los moldes +
   /// RAM previas + RAM minis). Sin esto eras adivino.
   String _cacheTotalStr = '';
@@ -560,10 +565,15 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
         _cacheBytes.clear();
         _cacheResumen = 'vacía';
       });
+      _cacheVersion.value++;
       _add(
         '✓ cachés SQL y SHAKE vaciadas (trozos + previas; se reconstruyen solas)',
       );
     } catch (e) {
+      if (mounted) {
+        setState(() => _cacheResumen = 'error al vaciar (ver bitácora)');
+        _cacheVersion.value++;
+      }
       _add('✗ vaciar cachés: $e');
     }
   }
