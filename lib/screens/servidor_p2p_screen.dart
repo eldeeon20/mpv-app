@@ -338,26 +338,30 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         _conectado = true;
         _estados = {..._estados, 'lan': 'ws://$local:$puerto/ws'};
       });
-      // Si el router soporta UPnP, abre el puerto solo.
-      try {
-        final ext = await Upnp.abrirPuerto(puerto)
-            .timeout(const Duration(seconds: 10));
-        if (!mounted) return;
-        if (ext == null) {
-          setState(() => _aviso =
-              'UPnP no disponible: usá la IP local o abrí el puerto $puerto a mano');
-        } else {
-          final wan = 'ws://${ext.ip}:${ext.puerto}/ws';
-          setState(() => _estados = {..._estados, 'wan': wan});
-          // Queda guardada para que la identidad pueda responderla.
-          Settings.instance.p2pUltimaWan = wan;
-          await Settings.instance.save();
+      // Si el router soporta UPnP, abre el puerto solo. En segundo plano:
+      // esperarlo acá dejaba la pantalla ocupada/congelada (red lenta,
+      // CPU baja) sin responder ni atrás.
+      unawaited(() async {
+        try {
+          final ext = await Upnp.abrirPuerto(puerto)
+              .timeout(const Duration(seconds: 10));
+          if (!mounted) return;
+          if (ext == null) {
+            setState(() => _aviso =
+                'UPnP no disponible: usá la IP local o abrí el puerto $puerto a mano');
+          } else {
+            final wan = 'ws://${ext.ip}:${ext.puerto}/ws';
+            setState(() => _estados = {..._estados, 'wan': wan});
+            // Queda guardada para que la identidad pueda responderla.
+            Settings.instance.p2pUltimaWan = wan;
+            await Settings.instance.save();
+          }
+        } catch (e) {
+          if (mounted) {
+            setState(() => _aviso = 'UPnP falló ($e): abrí el puerto a mano');
+          }
         }
-      } catch (e) {
-        if (mounted) {
-          setState(() => _aviso = 'UPnP falló ($e): abrí el puerto a mano');
-        }
-      }
+      }());
     } catch (e) {
       if (mounted) setState(() => _aviso = 'ERROR: $e');
     }

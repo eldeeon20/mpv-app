@@ -11,10 +11,14 @@ class Upnp {
 
   /// Pide el mapeo puerto externo -> puerto interno de este dispositivo.
   static Future<({String ip, int puerto})?> abrirPuerto(int puerto) async {
-    final gateway = await Gateway.discover(protocols: {GatewayType.upnp});
+    final gateway = await Gateway.discover(protocols: {GatewayType.upnp})
+        .timeout(const Duration(seconds: 8));
     if (gateway == null) return null;
-    await gateway.openPort(protocol: PortType.tcp, externalPort: puerto);
-    final externa = await gateway.externalAddress;
+    await gateway
+        .openPort(protocol: PortType.tcp, externalPort: puerto)
+        .timeout(const Duration(seconds: 8));
+    final externa =
+        await gateway.externalAddress.timeout(const Duration(seconds: 8));
     return (ip: externa.address, puerto: puerto);
   }
 
