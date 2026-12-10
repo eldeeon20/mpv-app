@@ -260,68 +260,6 @@ extension HfFlujosExt on _MediaBlockScreenState {
     }
   }
 
-  /// HF de un molde SIN abrirlo (repo+token para poder bajarlo).
-  /// Rompe el círculo: sin token no baja, sin abrir no había dónde
-  /// ponerlo.
-  Future<void> _hfDeMolde(String nombre) async {
-    final ent = await Indice.entrada(pass: await _passIndice(), nombre: nombre);
-    if (ent == null || !mounted) return;
-    final repoCtrl = TextEditingController(text: '${ent['hf_repo'] ?? ''}');
-    final tokCtrl = TextEditingController(text: '${ent['hf_token'] ?? ''}');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('HF de "$nombre"'),
-        content: SizedBox(
-          width: 360,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: repoCtrl,
-                decoration: const InputDecoration(
-                    labelText: 'repo dir/user', border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: tokCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                    labelText: 'token (write para subir)',
-                    border: OutlineInputBorder()),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancelar')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Guardar')),
-        ],
-      ),
-    );
-    final repo = repoCtrl.text.trim();
-    final tok = tokCtrl.text.trim();
-    repoCtrl.dispose();
-    tokCtrl.dispose();
-    if (ok != true || !mounted) return;
-    try {
-      await Indice.guardarHf(
-        pass: await _passIndice(),
-        nombre: nombre,
-        hfRepo: repo,
-        hfToken: tok,
-      );
-      _add('✓ HF de "$nombre" guardado (sin abrir)');
-      await _refrescarMoldes();
-    } catch (e) {
-      _add('✗ HF guardar: $e');
-    }
-  }
-
   /// HF: sube .mld + SQL del molde abierto. El índice se respalda
   /// por separado y solo cuando el usuario lo pide.
   Future<void> _hfSubir() async {
