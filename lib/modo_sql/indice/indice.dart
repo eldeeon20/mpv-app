@@ -801,6 +801,34 @@ class Indice {
           p = (mx.first['p'] as int?) ?? 0;
         }
       }
+      if (provider == 'p2p_server') {
+        // Server P2P: sin columna repo (ni vacía): el nombre del server
+        // vive solo en account_id (parte de la PK de la fila).
+        caja.db.execute(
+          'INSERT OR REPLACE INTO indice_destinos'
+          '(nombre, provider, account_id, prioridad, token, chat_id, '
+          'manifest_file_id, manifest_message_id, mld_size, sql_file_id, '
+          'sql_message_id, sql_size, updated_at, message_thread_id) '
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
+          [
+            nombre,
+            provider,
+            accountId,
+            p,
+            token,
+            chatId,
+            manifestFileId,
+            manifestMessageId,
+            mldSize,
+            sqlFileId,
+            sqlMessageId,
+            sqlSize,
+            DateTime.now().millisecondsSinceEpoch,
+            messageThreadId,
+          ],
+        );
+        return;
+      }
       caja.db.execute(
         'INSERT OR REPLACE INTO indice_destinos'
         '(nombre, provider, account_id, prioridad, repo, token, chat_id, '

@@ -1068,7 +1068,6 @@ extension HfFlujosExt on _MediaBlockScreenState {
         accountId: p2p.nombreServidor.isEmpty
             ? 'server'
             : p2p.nombreServidor,
-        repo: '',
         mldSize: await mld.length(),
         sqlSize: sqlSize,
       );
