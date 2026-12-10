@@ -49,6 +49,14 @@ class IdentidadP2P {
   /// DMs ya procesados (el relay puede repetir el mismo evento).
   final Set<String> _procesados = {};
 
+  /// Backlog de relays al arrancar: la suscripción va sin `since`
+  /// (NIP-59 randomiza la hora del envoltorio) y trae los últimos
+  /// DMs aunque sean viejos. Todo rumor anterior a este instante
+  /// (arranque menos gracia para relojes/en vuelo) se ignora.
+  int _dmDesdeMs = 0;
+  static const _dmGraciaMs = 2 * 60 * 1000;
+  static const _dmAntiguoMs = 5 * 60 * 1000;
+
   String nuevoId() {
     final r = Random.secure();
     final id = List.generate(16, (_) => r.nextInt(256))
@@ -153,6 +161,8 @@ class IdentidadP2P {
     // Las públicas quedan conocidas apenas se descifran las claves.
     await asegurar(master);
     if (_viva != null) return; // ya corre (índice o pantalla)
+    _dmDesdeMs =
+        DateTime.now().millisecondsSinceEpoch - _dmGraciaMs;
     // La IP NO se publica sola: se publica a mano desde la pantalla.
     final cuenta =
         await nostr.gestionCargarCuenta(pin: master, dir: (await _dirNostr()).path);
@@ -196,6 +206,15 @@ class IdentidadP2P {
       if (!_procesados.add(clave)) continue;
       while (_procesados.length > 200) {
         _procesados.remove(_procesados.first);
+      }
+      // Lectura vieja: backlog de relays o replay tras reconectar.
+      // El timestampMs es el del rumor (hora real de envío), no el
+      // del giftwrap. Sin esto se respondía cada reenvío acumulado.
+      if (item.timestampMs > 0 &&
+          (item.timestampMs < _dmDesdeMs ||
+              item.timestampMs <
+                  DateTime.now().millisecondsSinceEpoch - _dmAntiguoMs)) {
+        continue;
       }
       try {
         ultimoAviso = 'DM de ${item.senderNpub}: ${item.content}';
