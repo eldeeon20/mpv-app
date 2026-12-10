@@ -10,6 +10,8 @@ extension HfFlujosExt on _MediaBlockScreenState {
 
       final destinos =
           await Indice.destinosMolde(pass: pass, nombre: nombre);
+      final destinosSrv =
+          await Indice.destinosServer(pass: pass, nombre: nombre);
       final manifiesto =
           await Indice.manifiestoTelegram(pass: pass, nombre: nombre);
       final repos = <String>{
@@ -75,19 +77,18 @@ extension HfFlujosExt on _MediaBlockScreenState {
                   const SizedBox(height: 14),
                   const Text('Servidor de bloques',
                       style: TextStyle(fontWeight: FontWeight.bold)),
-                  if (destinos.every((d) => '${d['provider']}' != 'p2p_server'))
+                  if (destinosSrv.isEmpty)
                     const Text('Sin copia en servidor.')
                   else
-                    for (final d in destinos)
-                      if ('${d['provider']}' == 'p2p_server')
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            '${d['repo'] ?? 'server'} · '
-                            '${((d['mld_size'] as num?) ?? 0) ~/ 1024} KB mld'
-                            '${((d['sql_size'] as num?) ?? 0) > 0 ? ' + sql' : ''}',
-                          ),
+                    for (final d in destinosSrv)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          '${d['server'] ?? 'server'} · '
+                          '${((d['mld_size'] as num?) ?? 0) ~/ 1024} KB mld'
+                          '${((d['sql_size'] as num?) ?? 0) > 0 ? ' + sql' : ''}',
                         ),
+                      ),
                   const SizedBox(height: 16),
                   Wrap(
                     spacing: 8,
@@ -987,7 +988,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
   }
 
   /// Sube el .mld y la SQL del molde al servidor P2P por hash, y lo
-  /// registra como destino `p2p_server` en el índice.
+  /// registra en la tabla `p2p_destinos` del índice.
   Future<void> _subirMoldeP2PDesdeNube(String nombre) async {
     final p2p = MediaBlockP2P.instancia;
     // Varias conexiones: elegir a cuál mandar.
