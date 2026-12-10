@@ -205,6 +205,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       var filas = await Indice.servidoresP2P(pass);
       // El índice manda: replica la master de cada server guardado (por
       // pub) para que sobreviva al reinicio y no haya que volver aponerla.
+      var escribio = false;
       for (final s in Settings.instance.p2pServers) {
         final master = '${s['pin'] ?? ''}';
         if (master.isEmpty) continue;
@@ -224,8 +225,9 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           pub: pub,
           npub: '${s['npub'] ?? ''}',
         );
+        escribio = true;
       }
-      filas = await Indice.servidoresP2P(pass);
+      if (escribio) filas = await Indice.servidoresP2P(pass);
       // WS en escucha automática PRIMERO: el server se conecta solo, haya
       // o no filas en p2p_servers (sin abrir la ventana ni tocar Escuchar).
       if (!MediaBlockP2P.instancia.hayEscucha &&
@@ -301,8 +303,13 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         return;
       }
       await Indice.asegurar(p);
-      // Índice desbloqueado: Nostr + WS en escucha automática.
-      unawaited(_identidadDesdeIndice());
+      // Índice desbloqueado: Nostr + WS una sola vez por sesión. Reabrir
+      // index.db en cada refresco congela la UI (KDF en el hilo principal).
+      if (!IdentidadP2P.instancia.activo &&
+          !MediaBlockP2P.instancia.hayEscucha &&
+          !MediaBlockP2P.instancia.hayConexion) {
+        unawaited(_identidadDesdeIndice());
+      }
       await _telegramActualizarEstadoIndice();
       final telegram = await Indice.credencialesTelegram(p);
       if (_telegramApiIdCtrl.text.isEmpty) {
