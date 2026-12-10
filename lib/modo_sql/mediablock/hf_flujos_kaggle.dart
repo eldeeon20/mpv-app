@@ -1,0 +1,186 @@
+part of '../mediablock_screen.dart';
+
+/// Flujos Kaggle: elegir cuenta y subir molde.
+/// Extension de _MediaBlockScreenState (ver mediablock_screen.dart).
+extension MbKaggleFlujosExt on _MediaBlockScreenState {
+  /// Sube el `.mld` de un molde a Kaggle como dataset privado.
+  /// El nombre remoto se deriva del molde; si el dataset ya existe
+  /// se crea una versión nueva, si no se crea el dataset.
+  /// Kaggle en dos pasos: cuenta primero, después espacio (dataset/modelo).
+  Future<void> _kaggleElegirYSubir(String nombre) async {
+    final cuenta = await _elegirCuentaNube('kaggle', nombres: [nombre]);
+    if (cuenta == null || !mounted) return;
+    ({int datasets, int modelos})? espacio;
+    try {
+      espacio = await _kaggle.espacioUsado(
+          token: cuenta.token, owner: cuenta.destino);
+    } catch (_) {}
+    if (!mounted) return;
+    // Decimal (1000), igual que la cuota de Kaggle: 200 GB, no GiB.
+    String fmt(int b) {
+      if (b < 1000 * 1000) return '${(b / 1000).toStringAsFixed(0)} KB';
+      if (b < 1000 * 1000 * 1000) {
+        return '${(b / (1000 * 1000)).toStringAsFixed(1)} MB';
+      }
+      return '${(b / (1000 * 1000 * 1000)).toStringAsFixed(2)} GB';
+    }
+
+    String txt(int usado) {
+      final libre = KaggleService.cuotaPorEspacio - usado;
+      return 'usado ${fmt(usado)} · libre ${fmt(libre)}';
+    }
+
+    final elegido = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Kaggle · ${cuenta.nombre}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Dataset: ${espacio == null ? 'sin dato' : txt(espacio.datasets)}'),
+            Text('Modelo: ${espacio == null ? 'sin dato' : txt(espacio.modelos)}'),
+            const SizedBox(height: 12),
+            const Text('¿Dónde lo guardo?'),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar')),
+          FilledButton.tonal(
+              onPressed: () => Navigator.pop(ctx, 'dataset'),
+              child: const Text('Dataset')),
+          FilledButton.tonal(
+              onPressed: () => Navigator.pop(ctx, 'model'),
+              child: const Text('Modelo')),
+        ],
+      ),
+    );
+    if (elegido == null) return;
+    await _kaggleSubirMolde(
+        soloNombre: nombre, espacio: elegido, cuenta: cuenta);
+  }
+  Future<void> _kaggleSubirMolde(
+      {String? soloNombre,
+      String espacio = 'dataset',
+      CuentaNube? cuenta}) async {
+    final nombres = soloNombre != null
+        ? [soloNombre]
+        : (_selSubir.isNotEmpty
+            ? (_selSubir.toList()..sort())
+            : (_infoAbierta == null ? <String>[] : [_infoAbierta!.nombre]));
+    if (nombres.isEmpty) {
+      _add('· abrí un molde o seleccioná varios para subir a Kaggle');
+      return;
+    }
+    if (_hfOcupado) return;
+    setState(() => _hfOcupado = true);
+    try {
+      final pass = await _passIndice();
+      // Varias cuentas de Kaggle: se elige igual que HF/Telegram.
+      final sel =
+          cuenta ?? await _elegirCuentaNube('kaggle', nombres: nombres);
+      if (sel == null) {
+        throw StateError('no hay cuenta de Kaggle (agregala en Cuentas)');
+      }
+      final cred = (username: sel.destino, key: sel.token);
+      final yaSubidos = await Indice.kaggleSubidos(pass);
+      for (final nombre in nombres) {
+        try {
+          final archivo = await MediaBase.archivoMolde(nombre);
+          if (!await archivo.exists()) {
+            throw StateError('no hay .mld local de "$nombre"');
+          }
+          final slugBase = nombre
+              .toLowerCase()
+              .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+              .replaceAll(RegExp(r'^-|-$'), '');
+          final slug = slugBase.length >= 6
+              ? slugBase
+              : 'mpv-${slugBase.isEmpty ? 'molde' : slugBase}';
+          if (yaSubidos.containsKey(nombre)) {
+            final previo = yaSubidos[nombre]!;
+            _add('· Kaggle "$nombre": ya estaba en '
+                '${previo.slug} (${previo.espacio}, se sube igual)');
+          }
+          final token = await _kaggle.subirArchivo(
+            user: cred.username,
+            key: cred.key,
+            nombreRemoto: '$nombre.mld',
+            archivo: archivo,
+          );
+          if (espacio == 'model') {
+            const framework = 'other';
+            const instancia = 'mediablock';
+            try {
+              await _kaggle.crearVersionModelo(
+                user: cred.username,
+                key: cred.key,
+                modelSlug: slug,
+                instanciaSlug: instancia,
+                framework: framework,
+                token: token,
+                notas: 'molde $nombre',
+              );
+              _add('✓ Kaggle model "$nombre": versión en $slug');
+            } on KaggleHttpError catch (e) {
+              if (e.status != 404 && e.status != 403) rethrow;
+              await _kaggle.crearModelo(
+                user: cred.username,
+                key: cred.key,
+                titulo: nombre,
+                slug: slug,
+              );
+              await _kaggle.crearInstanciaModelo(
+                user: cred.username,
+                key: cred.key,
+                modelSlug: slug,
+                instanciaSlug: instancia,
+                framework: framework,
+                token: token,
+                descripcion: 'molde $nombre',
+              );
+              _add('✓ Kaggle model "$nombre": creado $slug');
+            }
+            await Indice.guardarKaggleSubido(
+                pass: pass, molde: nombre, slug: slug, espacio: 'model');
+            continue;
+          }
+          try {
+            await _kaggle.crearVersion(
+              user: cred.username,
+              key: cred.key,
+              slug: slug,
+              token: token,
+              notas: 'molde $nombre',
+            );
+            _add('✓ Kaggle "$nombre": nueva versión en $slug');
+          } on KaggleHttpError catch (e) {
+            // Solo si el dataset no existe se crea uno nuevo: un error
+            // de red, auth o servidor NO debe disfrazarse de "crear".
+            // 403 = no puede actualizar ese dataset (otra cuenta o
+            // token sin scope): se prueba crear uno nuevo.
+            if (e.status != 404 && e.status != 403) rethrow;
+            await _kaggle.crearDataset(
+              user: cred.username,
+              key: cred.key,
+              titulo: nombre,
+              slug: slug,
+              token: token,
+            );
+            _add('✓ Kaggle "$nombre": dataset nuevo $slug');
+          }
+          await Indice.guardarKaggleSubido(
+              pass: pass, molde: nombre, slug: slug, espacio: 'dataset');
+        } catch (e) {
+          _add('✗ Kaggle "$nombre": $e');
+        }
+      }
+    } catch (e) {
+      _add('✗ Kaggle: $e');
+    } finally {
+      if (mounted) setState(() => _hfOcupado = false);
+    }
+  }
+}

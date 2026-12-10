@@ -436,7 +436,7 @@ extension CuentasExt on _MediaBlockScreenState {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _seccionTitulo('$titulo (${cuentas.length})', icono),
+          MbSeccionTitulo('$titulo (${cuentas.length})', icono),
           for (final cuenta in cuentas)
             Card(
               margin: const EdgeInsets.only(bottom: 6),
@@ -479,7 +479,7 @@ extension CuentasExt on _MediaBlockScreenState {
           grupo('Hugging Face', Icons.cloud_rounded, hf),
           grupo('Kaggle', Icons.science_outlined, kg),
           if (_p2pServidoresCuentas.isNotEmpty) ...[
-            _seccionTitulo(
+            MbSeccionTitulo(
                 'Servidores P2P (${_p2pServidoresCuentas.length})',
                 Icons.dns_rounded),
             for (final s in _p2pServidoresCuentas)

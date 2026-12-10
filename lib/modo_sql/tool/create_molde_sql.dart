@@ -16,6 +16,8 @@ import '../media_server/media_server.dart';
 import '../media_server/shake_xor_molde.dart';
 import '../preview_molde.dart';
 
+part 'create_ayudas.dart';
+
 /// HERRAMIENTA (una vez): crea `.mld` + índice en TU sql.
 /// SQL pass opens the local database; mold pass derives the MLDX keys.
 class CreateMoldeSql {
@@ -397,67 +399,31 @@ class CreateMoldeSql {
     // Progreso real por bytes: (hechos, total, archivo actual).
     void Function(int hechos, int total, String archivo)? progreso,
   }) async {
-    MediaBase.exigirNombre('molde', nombre);
-    if (clave.isEmpty) {
-      throw ArgumentError('mediablock: la clave no puede vacía');
-    }
-    final pass = passMolde ?? clave;
-    if (pass.isEmpty) {
-      throw ArgumentError('mediablock: la pass del molde no puede estar vacía');
-    }
-    if (trozoClaro <= 0 || trozoClaro > 16 * 1024 * 1024) {
-      throw ArgumentError(
-        'mediablock: trozoClaro debe estar entre 1 byte y 16 MiB',
-      );
-    }
-    final origen = Directory(origenDir);
-    if (!await origen.exists()) {
-      throw ArgumentError('mediablock: no existe la carpeta "$origenDir"');
-    }
-    final comunes = MediaBase.sanearTags(tags);
-    final porArchivo = <String, List<String>>{};
-    tagsPorArchivo?.forEach((k, v) {
-      porArchivo[k] = MediaBase.sanearTags(v);
-    });
+    final validado = await _AyudasCrear.validar(
+      nombre: nombre,
+      clave: clave,
+      passMolde: passMolde,
+      trozoClaro: trozoClaro,
+      origenDir: origenDir,
+    );
+    final pass = validado.pass;
+    final origen = validado.origen;
+    final escaneado = await _AyudasCrear.escanearFuentes(
+      origen: origen,
+      origenDir: origenDir,
+      tags: tags,
+      tagsPorArchivo: tagsPorArchivo,
+    );
+    final comunes = escaneado.comunes;
+    final porArchivo = escaneado.porArchivo;
+    final fuentes = escaneado.fuentes;
+    final rel = escaneado.rel;
+    final totalBytes = escaneado.totalBytes;
 
-    final base = origen.uri.toFilePath();
-    final fuentes = <File>[];
-    await for (final e in origen.list(recursive: true, followLinks: false)) {
-      if (e is File) fuentes.add(e);
-    }
-    String rel(File f) {
-      var r = f.uri.toFilePath();
-      if (r.startsWith(base)) r = r.substring(base.length);
-      return r.replaceAll('\\', '/');
-    }
-
-    fuentes.sort((a, b) => rel(a).compareTo(rel(b)));
-    if (fuentes.isEmpty) {
-      throw StateError('mediablock: "$origenDir" no trae archivos');
-    }
-    // Total de bytes para la barra de progreso (solo metadata).
-    var totalBytes = 0;
-    for (final f in fuentes) {
-      totalBytes += await f.length();
-    }
-
-    final destino = await MediaBase.archivoMolde(nombre);
-    if (await destino.exists()) {
-      throw StateError(
-        'mediablock: ya existe el archivo del molde "${destino.path}"',
-      );
-    }
-    final cajaInicial = await abrirIndice(claveSql: clave, molde: nombre);
-    try {
-      if (cajaInicial.uno(MediaBase.tablaMoldes, 'nombre = ?', [nombre]) !=
-          null) {
-        throw StateError(
-          'mediablock: el molde "$nombre" ya existe (borralo)',
-        );
-      }
-    } finally {
-      cajaInicial.cerrar();
-    }
+    final destino = await _AyudasCrear.verificarDestinoLibre(
+      clave: clave,
+      nombre: nombre,
+    );
     final sal = Duro.nuevaSal();
     final salBytes = ShakeXorMolde.salDesdeHex(sal);
     // Anillo una vez para todo el molde (metadata y cada archivo).
@@ -479,15 +445,7 @@ class CreateMoldeSql {
     var offset = ShakeXorMolde.headerLength;
     final etiquetasV4 = <Map<String, Object?>>[];
     final archivosManifiesto = <Map<String, Object?>>[];
-    final saltsUsados = <String>{sal.toLowerCase()};
-    String nuevoSaltArchivo() {
-      while (true) {
-        final value = ShakeXorMolde.nuevaSal()
-            .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-            .join();
-        if (saltsUsados.add(value)) return value;
-      }
-    }
+    final salts = _SaltsArchivo(sal);
 
     var conPrevias = 0;
     var fileId = 0;
@@ -505,15 +463,14 @@ class CreateMoldeSql {
         final tam = await f.length();
         // Bloque real del archivo: si pesa menos de 16 MiB, el bloque
         // mide exactamente el archivo (3 KB -> 3 KB, 6 MB -> 6 MB).
-        final trozoArchivo =
-            tam > 0 && tam < trozoClaro ? tam : trozoClaro;
+        final trozoArchivo = _AyudasCrear.trozoReal(tam, trozoClaro);
         // Progreso real: el cifrado por trozos no avisa solo.
         // Sin esto la bitácora se queda en "cifrando…" horas.
         log?.call('· [$idx/${fuentes.length}] $nombreRel '
             '(${(tam / 1048576).toStringAsFixed(1)}MB)');
         final fecha = (await f.lastModified()).millisecondsSinceEpoch;
         final idOriginal = fileId++;
-        final salArchivoHex = nuevoSaltArchivo();
+        final salArchivoHex = salts.nuevo();
         final salArchivoBytes = ShakeXorMolde.salDesdeHex(salArchivoHex);
         // Cada XOR de bloque usa directo anillo + pass + salt.
         final claveArchivo = anilloV4;
@@ -565,17 +522,14 @@ class CreateMoldeSql {
             final indiceFrame =
                 i - (resultado.collage == null ? 0 : 1);
             // La previa también usa su tamaño real como bloque.
-            final trozoPrevia =
-                bytes.isNotEmpty && bytes.length < trozoClaro
-                    ? bytes.length
-                    : trozoClaro;
+            final trozoPrevia = _AyudasCrear.trozoReal(bytes.length, trozoClaro);
             final nombrePrevia = esCollage
                 ? PreviewMolde.entradaCollage(nombreRel)
                 : PreviewMolde.entrada(nombreRel, indiceFrame);
             final formatoPrevia =
                 esCollage ? PreviewMolde.formatoCollageVideo : 'prev';
             final fileIndexPrevia = archivosManifiesto.length;
-            final salPreviaHex = nuevoSaltArchivo();
+            final salPreviaHex = salts.nuevo();
             final salPrevia = ShakeXorMolde.salDesdeHex(salPreviaHex);
             final clavePrevia = claveArchivo;
             final tmpP = File(
@@ -715,40 +669,15 @@ class CreateMoldeSql {
       // vienen los hash de cada archivo y sus rangos (cadena), así que
       // no hay que volver a leer el .mld entero al final.
       final hashMld = hashlib.sha256.convert(manifiestoCifrado).hex();
-      final caja = await abrirIndice(claveSql: clave, molde: nombre);
-      var movido = false;
-      try {
-        caja.db.execute('BEGIN IMMEDIATE;');
-        try {
-          if (caja.uno(MediaBase.tablaMoldes, 'nombre = ?', [nombre]) != null) {
-            throw StateError(
-              'mediablock: el molde "$nombre" ya existe (borralo)',
-            );
-          }
-          for (final etiqueta in etiquetasV4) {
-            caja.agregar('etiquetas_archivo', etiqueta);
-          }
-          caja.agregar(MediaBase.tablaMoldes, {
-            'nombre': nombre,
-            'ruta': destino.path,
-            'semilla': '',
-            'fecha': DateTime.now().millisecondsSinceEpoch,
-            'total': totalMolde,
-            'sal': sal,
-            'cifrado': cifrado,
-          });
-          movido = true;
-          caja.db.execute('COMMIT;');
-        } catch (_) {
-          caja.db.execute('ROLLBACK;');
-          rethrow;
-        }
-      } catch (_) {
-        if (movido && await destino.exists()) await destino.delete();
-        rethrow;
-      } finally {
-        caja.cerrar();
-      }
+      await _AyudasCrear.registrarCreado(
+        clave: clave,
+        nombre: nombre,
+        destino: destino,
+        etiquetasV4: etiquetasV4,
+        totalMolde: totalMolde,
+        sal: sal,
+        cifrado: cifrado,
+      );
       final hechoN = archivosManifiesto.length;
       final hechoTotal = totalMolde;
       log?.call('· previas guardadas en $conPrevias archivo(s)');
@@ -1255,86 +1184,35 @@ class CreateMoldeSql {
     Uint8List? claveArchivo,
     void Function(String s)? log,
   }) async {
-    var pass = passMolde ?? _passMoldesSesion[molde];
-    if (pass == null) {
-      pass = claveSql;
-      log?.call('· molde "$molde" sin pass en sesión: uso la pass SQL '
-          '(si el molde usa otra, el descifrado va a fallar)');
-    }
-    final k = _k(claveSql, molde);
-    var infoOk = info ?? _memoInfo[k];
-    infoOk ??= await moldeInfo(claveSql: claveSql, molde: molde);
-    if (infoOk == null) {
-      throw StateError('mediablock: no existe el molde "$molde"');
-    }
-    _memoPoner(_memoInfo, k, infoOk);
-    var filasOk = filas ?? _memoFilas[k];
-    filasOk ??= await filasDe(claveSql: claveSql, molde: molde);
-    _memoPoner(_memoFilas, k, filasOk);
-    FichaArchivo? ficha;
-    for (final x in filasOk) {
-      if (x.nombre == archivo) {
-        ficha = x;
-        break;
-      }
-    }
-    if (ficha == null) {
-      throw StateError('mediablock: "$archivo" no está en "$molde"');
-    }
-    final f = ficha;
-    if (f.inicio < 0 ||
-        f.tamano < 0 ||
-        f.inicio > infoOk.total ||
-        f.tamano > infoOk.total - f.inicio) {
-      throw StateError(
-        'mediablock: el rango de "$archivo" '
-        '[${f.inicio}, ${f.inicio + f.tamano}) excede el molde '
-        '(${infoOk.total} bytes)',
-      );
-    }
-    log?.call(
-      '· rango "$archivo": ${f.tamano} bytes del archivo '
-      '(${infoOk.total} bytes el molde)',
+    final resuelto = await _AyudasRango.resolverFicha(
+      claveSql: claveSql,
+      passMolde: passMolde,
+      molde: molde,
+      archivo: archivo,
+      info: info,
+      filas: filas,
+      log: log,
     );
-    Map<String, Object?>? manifestEntry;
-    var fileIndex = 0;
-    String? salArchivoHex;
-    {
-      final files = await _manifiestoDe(
-        passMolde: pass,
-        info: infoOk,
-      );
-      final matches = files.where((item) => item['name'] == archivo);
-      if (matches.isEmpty) {
-        throw StateError('mediablock: "$archivo" no figura en el manifiesto');
-      }
-      manifestEntry = matches.first;
-      if (manifestEntry['offset'] != f.inicio ||
-          manifestEntry['length'] != f.tamano) {
-        throw StateError(
-          'mediablock: los rangos de "$archivo" no coinciden con el manifiesto',
-        );
-      }
-      fileIndex = manifestEntry['index'] as int;
-      if (infoOk.cifrado == ShakeXorMolde.marker) {
-        salArchivoHex = manifestEntry['salt'] as String;
-      }
-    }
-    if (f.tamano == 0) {
-      if (desde != 0 || hasta != 0) {
-        throw ArgumentError('mediablock: rango inválido para "$archivo" vacío');
-      }
-      if (manifestEntry != null &&
-          manifestEntry['sha256'] !=
-              await ShakeXorMolde.sha256Bytes(Uint8List(0))) {
-        throw StateError(
-            'mediablock: hash SHA-256 no coincide para "$archivo"');
-      }
+    final pass = resuelto.pass;
+    final infoOk = resuelto.info;
+    final f = resuelto.ficha;
+    final entradaManifiesto = await _AyudasRango.entradaManifiesto(
+      pass: pass,
+      infoOk: infoOk,
+      f: f,
+      archivo: archivo,
+    );
+    final manifestEntry = entradaManifiesto.entry;
+    final fileIndex = entradaManifiesto.fileIndex;
+    final salArchivoHex = entradaManifiesto.salArchivoHex;
+    if (await _AyudasRango.validarRangoPedido(
+      f: f,
+      archivo: archivo,
+      desde: desde,
+      hasta: hasta,
+      manifestEntry: manifestEntry,
+    )) {
       return Uint8List(0);
-    }
-    if (desde < 0 || hasta < 0 || desde >= hasta || hasta > f.tamano) {
-      throw ArgumentError('mediablock: rango [$desde, $hasta) '
-          'fuera de "$archivo" (0..${f.tamano})');
     }
     // Server local si hay .mld; si no, nulo (lo trae `remoto`).
     MoldeAbierto? server;
@@ -1366,62 +1244,15 @@ class CreateMoldeSql {
     // A la caché solo se le pide una vez; al molde solo lo que
     // la caché no tenía (local o remoto, igual).
     if (faltan.isNotEmpty) {
-      final leidos = <Uint8List>[];
-      if (server != null) {
-        final rangos = [
-          for (final i in faltan)
-            [
-              Duro.offsetDe(f.inicio, i, f.trozo),
-              Duro.largoDe(i, f.tamano, f.trozo)
-            ]
-        ];
-        for (final rango in rangos) {
-          log?.call(
-            '· leyendo "$archivo" [${rango[0]}, ${rango[0] + rango[1]}) '
-            '(${rango[1]} bytes)',
-          );
-        }
-        leidos.addAll(await server.leerVarios(rangos));
-      } else {
-        final rem = remoto;
-        if (rem == null) {
-          throw StateError('mediablock: no existe el bloque '
-              '"${infoOk.ruta}" ni hay remoto para "$molde"');
-        }
-        // UNA llamada por tramo contiguo, pero nunca más de 16 MiB
-        // por pedido: 40 MB = 16 + 16 + 8, no un GET de 40 MB.
-        const maxSpan = 16 * 1024 * 1024;
-        var i = 0;
-        while (i < faltan.length) {
-          final ini = faltan[i];
-          var fin = ini;
-          var iniOff = Duro.offsetDe(f.inicio, ini, f.trozo);
-          var span = Duro.largoDe(ini, f.tamano, f.trozo);
-          while (i + 1 < faltan.length && faltan[i + 1] == fin + 1) {
-            final siguiente = Duro.largoDe(faltan[i + 1], f.tamano, f.trozo);
-            if (span + siguiente > maxSpan) break;
-            fin++;
-            i++;
-            span += siguiente;
-          }
-          log?.call(
-            '· remoto "$archivo" [${iniOff}, ${iniOff + span}) '
-            '($span bytes)',
-          );
-          final b = await rem(molde, iniOff, span);
-          if (b == null || b.length != span) {
-            throw StateError('mediablock: remoto incompleto '
-                '(trozos $ini..$fin de "$archivo")');
-          }
-          var o = 0;
-          for (var k = ini; k <= fin; k++) {
-            final len = Duro.largoDe(k, f.tamano, f.trozo);
-            leidos.add(Uint8List.sublistView(b, o, o + len));
-            o += len;
-          }
-          i++;
-        }
-      }
+      final leidos = await _AyudasRango.leerFaltantes(
+        f: f,
+        archivo: archivo,
+        infoOk: infoOk,
+        molde: molde,
+        faltan: faltan,
+        server: server,
+        log: log,
+      );
       final lote = <int, Uint8List>{};
       for (var j = 0; j < faltan.length; j++) {
         crudos[faltan[j]] = leidos[j];
@@ -1449,14 +1280,14 @@ class CreateMoldeSql {
         hasta: hasta,
         paquetes: packs,
       );
-      if (desde == 0 && hasta == f.tamano && manifestEntry != null) {
-        final actualHash = await ShakeXorMolde.sha256Bytes(clear);
-        if (manifestEntry['sha256'] != actualHash) {
-          throw StateError(
-            'mediablock: hash SHA-256 incorrecto para "$archivo"',
-          );
-        }
-      }
+        await _AyudasRango.verificarHashSiCompleto(
+          clear: clear,
+          manifestEntry: manifestEntry,
+          archivo: archivo,
+          desde: desde,
+          hasta: hasta,
+          tamano: f.tamano,
+        );
       return clear;
     } catch (e) {
       // Un hash fallido puede indicar paquetes de otro .mld en caché.

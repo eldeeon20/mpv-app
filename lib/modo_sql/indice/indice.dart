@@ -10,6 +10,13 @@ import 'package:sqlite3/sqlite3.dart';
 import '../db/caja_sql.dart';
 import '../media_server/media_server.dart';
 
+part 'indice_moldes.dart';
+part 'indice_hf.dart';
+part 'indice_cuentas.dart';
+part 'indice_telegram.dart';
+part 'indice_kaggle.dart';
+part 'indice_servidor.dart';
+
 class CuentaNube {
   final String id;
   final String proveedor;
@@ -489,123 +496,16 @@ class Indice {
     return guardada;
   }
 
+  // --- dominio moldes (indice_moldes.dart): wrappers ---
   /// Índice liviano: solo QUÉ sql + SU pass (+ .mld y números).
-  static Future<List<Map<String, Object?>>> listarRaw(String pass) async {
-    final caja = await _caja(pass);
-    try {
-      final rs = caja.db.select('SELECT * FROM indice ORDER BY nombre;');
-      final out = <Map<String, Object?>>[];
-      for (final r in rs) {
-        final nombre = '${r['nombre'] ?? ''}';
-        // Rutas resueltas: si el archivo ya no está donde decía el índice,
-        // se muestra la ruta real (el índice es solo una pista).
-        final sql = await _resolverRuta('${r['sql'] ?? ''}', nombre, 'db');
-        final mld = await _resolverRuta('${r['mld'] ?? ''}', nombre, 'mld');
-        // El destino con prioridad 0 manda para abrir/bajar de la nube.
-        var hfRepo = '${r['hf_repo'] ?? ''}';
-        var hfToken = '${r['hf_token'] ?? ''}';
-        try {
-          final dest = caja.db.select(
-            'SELECT repo, token FROM indice_destinos '
-            'WHERE nombre = ? AND provider = ? '
-            "AND COALESCE(repo, '') != '' "
-            'ORDER BY prioridad ASC, updated_at ASC LIMIT 1;',
-            [nombre, 'huggingface'],
-          );
-          if (dest.isNotEmpty) {
-            hfRepo = '${dest.first['repo'] ?? ''}';
-            hfToken = '${dest.first['token'] ?? ''}';
-          }
-        } catch (_) {}
-        // Server P2P: nombre/etiqueta del server con el respaldo más
-        // reciente (el id de la cuenta destino ES ese nombre).
-        var serverNombre = '';
-        try {
-          final destSrv = caja.db.select(
-            'SELECT server FROM p2p_destinos '
-            'WHERE nombre = ? '
-            'ORDER BY updated_at DESC LIMIT 1;',
-            [nombre],
-          );
-          if (destSrv.isNotEmpty) {
-            serverNombre = '${destSrv.first['server'] ?? ''}';
-          }
-        } catch (_) {}
-        var kaggleSlug = '';
-        var kaggleEspacio = '';
-        try {
-          final kg = caja.db.select(
-            'SELECT slug, espacio FROM kaggle_subidos '
-            'WHERE molde = ? LIMIT 1;',
-            [nombre],
-          );
-          if (kg.isNotEmpty) {
-            kaggleSlug = '${kg.first['slug'] ?? ''}';
-            kaggleEspacio = '${kg.first['espacio'] ?? ''}';
-          }
-        } catch (_) {}
-        out.add({
-          'nombre': nombre,
-          'db': sql,
-          'db_ruta': sql,
-          'pass': '${r['pass'] ?? ''}',
-          'pass_sql': '${r['pass_sql'] ?? ''}',
-          'mld_ruta': mld,
-          'n': (r['n'] as int?) ?? 0,
-          'total': (r['total'] as int?) ?? 0,
-          'fecha': (r['fecha'] as int?) ?? 0,
-          'sal': '${r['sal'] ?? ''}',
-          'cifrado': 'sql-chacha20',
-          // HF: dónde vive remoto (repo_id = dir/user), con qué
-          // token entrar y qué versión se subió por última vez.
-          // hash_*: con QUÉ nombre (hash256) vive cada archivo en HF.
-          // carpeta: anidado SOLO del índice ('' = raíz).
-          'hf_repo': '${r['hf_repo'] ?? ''}',
-          'hf_token': '${r['hf_token'] ?? ''}',
-          'version': (r['version'] as int?) ?? 0,
-          'hash_mld': '${r['hash_mld'] ?? ''}',
-          'hash_sql': '${r['hash_sql'] ?? ''}',
-          'carpeta': '${r['carpeta'] ?? ''}',
-          'alias': '${r['alias'] ?? ''}',
-          'server_nombre': serverNombre,
-          'kaggle_slug': kaggleSlug,
-          'kaggle_espacio': kaggleEspacio,
-        });
-      }
-      return out;
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  static Future<List<Map<String, Object?>>> listarRaw(String pass) => IndiceMoldes.listarRaw(pass);
   /// Una entrada del índice (relación: qué sql + su pass + rutas).
   static Future<Map<String, Object?>?> entrada({
     required String pass,
     required String nombre,
-  }) async {
-    final lista = await listarRaw(pass);
-    for (final m in lista) {
-      if ('${m['nombre']}' == nombre) return m;
-    }
-    return null;
-  }
-
+  }) => IndiceMoldes.entrada(pass: pass, nombre: nombre);
   /// Historial rápido (MoldeInfo listos para abrir).
-  static Future<List<MoldeInfo>> listar(String pass) async {
-    final lista = await listarRaw(pass);
-    return [
-      for (final m in lista)
-        MoldeInfo(
-          nombre: '${m['nombre'] ?? ''}',
-          ruta: '${m['mld_ruta'] ?? ''}',
-          fecha: (m['fecha'] as int?) ?? 0,
-          total: (m['total'] as int?) ?? 0,
-          sal: '${m['sal'] ?? ''}',
-          cifrado: '${m['cifrado'] ?? ''}',
-        )
-    ];
-  }
-
+  static Future<List<MoldeInfo>> listar(String pass) => IndiceMoldes.listar(pass);
   static Future<void> registrar({
     required String pass,
     required String nombre,
@@ -624,64 +524,64 @@ class Indice {
     String? hashSql,
     String? carpeta,
     String? alias,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      // Preserva HF si esta llamada no trae (registros viejos).
-      var repo = hfRepo;
-      var tok = hfToken;
-      var ver = version;
-      String? hm = hashMld;
-      String? hs = hashSql;
-      String? cp = carpeta;
-      String? al = alias;
-      try {
-        final prev = caja.db.select(
-            'SELECT hf_repo, hf_token, version, hash_mld, hash_sql, '
-            'carpeta, alias FROM indice WHERE nombre = ?;',
-            [nombre]);
-        if (prev.isNotEmpty) {
-          final p = prev.first;
-          if (hfRepo.isEmpty && hfToken.isEmpty) {
-            repo = '${p['hf_repo'] ?? ''}';
-            tok = '${p['hf_token'] ?? ''}';
-            ver = (p['version'] as int?) ?? 0;
-          }
-          hm ??= '${p['hash_mld'] ?? ''}';
-          hs ??= '${p['hash_sql'] ?? ''}';
-          cp ??= '${p['carpeta'] ?? ''}';
-          al ??= '${p['alias'] ?? ''}';
-        }
-      } catch (_) {}
-      caja.db.execute(
-        'INSERT OR REPLACE INTO indice'
-        '(nombre, sql, pass, pass_sql, mld, n, total, fecha, sal, '
-        'hf_repo, hf_token, version, hash_mld, hash_sql, carpeta, alias) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
-        [
-          nombre,
-          dbRuta,
-          passMolde,
-          passSql,
-          mldRuta,
-          n,
-          total,
-          DateTime.now().millisecondsSinceEpoch,
-          sal,
-          repo,
-          tok,
-          ver,
-          hm ?? '',
-          hs ?? '',
-          cp ?? '',
-          al ?? '',
-        ],
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
+  }) => IndiceMoldes.registrar(pass: pass, nombre: nombre, dbRuta: dbRuta, mldRuta: mldRuta, n: n, total: total, sal: sal, passMolde: passMolde, passSql: passSql, hfRepo: hfRepo, hfToken: hfToken, version: version, hashMld: hashMld, hashSql: hashSql, carpeta: carpeta, alias: alias);
+  /// Guarda los hash256 con que viven .mld/.sql en HF. No toca lo demás.
+  static Future<void> guardarHash({
+    required String pass,
+    required String nombre,
+    required String hashMld,
+    required String hashSql,
+  }) => IndiceMoldes.guardarHash(pass: pass, nombre: nombre, hashMld: hashMld, hashSql: hashSql);
+  /// Mueve un molde a otra carpeta DEL ÍNDICE (anidar, solo índice:
+  /// ni SQL ni .mld se tocan). '' = raíz.
+  /// Normaliza una carpeta del índice: sin `/` inicial ni final,
+  /// sin dobles, `\` → `/`. Un `/` suelto o vacío = raíz ('').
+  /// Sin esto, `/a` y `a` son grupos distintos y el molde "desaparece".
+  static String sanearCarpeta(String carpeta) => IndiceMoldes.sanearCarpeta(carpeta);
+  static Future<void> mover({
+    required String pass,
+    required String nombre,
+    required String carpeta,
+  }) => IndiceMoldes.mover(pass: pass, nombre: nombre, carpeta: carpeta);
+  /// Marca la versión remota recién subida de un molde.
+  static Future<void> marcarVersion({
+    required String pass,
+    required String nombre,
+    required int version,
+  }) => IndiceMoldes.marcarVersion(pass: pass, nombre: nombre, version: version);
+  /// Edita a mano las rutas de una entrada (por si el archivo está
+  /// en un lugar no físico: URL, IP, etc.). No valida nada: si la
+  /// ruta no abre, el error sale al abrir el molde.
+  static Future<void> actualizarRutas({
+    required String pass,
+    required String nombre,
+    required String dbRuta,
+    required String mldRuta,
+    String? passMolde,
+    String? passSql,
+    String? alias,
+  }) => IndiceMoldes.actualizarRutas(pass: pass, nombre: nombre, dbRuta: dbRuta, mldRuta: mldRuta, passMolde: passMolde, passSql: passSql, alias: alias);
+  /// Renombra una carpeta del índice (solo `carpeta`, no toca .mld/SQL).
+  static Future<void> renombrarCarpeta(
+    String pass,
+    String de,
+    String a,
+  ) => IndiceMoldes.renombrarCarpeta(pass, de, a);
+  static Future<void> quitar({
+    required String pass,
+    required String nombre,
+  }) => IndiceMoldes.quitar(pass: pass, nombre: nombre);
+  /// Escaneo inverso: "esta SQL, ¿tiene algún molde?"
+  /// Abre la SQL, lee su tabla de moldes (la SQL sabe dónde está
+  /// cada .mld) y registra cada hallazgo con dbRuta = esta SQL.
+  /// El índice aprende dónde está cada SQL. Retorna los nombres.
+  static Future<List<String>> escanearSql({
+    required String pass,
+    required String sqlPath,
+    String claveSql = '',
+  }) => IndiceMoldes.escanearSql(pass: pass, sqlPath: sqlPath, claveSql: claveSql);
 
+  // --- dominio hf (indice_hf.dart): wrappers ---
   /// Guarda/actualiza los datos HF de un molde (dir/user = repo_id,
   /// pass del molde y token de acceso). No toca lo demás.
   static Future<void> guardarHf({
@@ -689,100 +589,15 @@ class Indice {
     required String nombre,
     required String hfRepo,
     required String hfToken,
-  }) async {
-    final ent = await entrada(pass: pass, nombre: nombre);
-    if (ent == null) {
-      throw StateError('índice: "$nombre" no existe');
-    }
-    await registrar(
-      pass: pass,
-      nombre: nombre,
-      dbRuta: '${ent['db_ruta'] ?? ''}',
-      mldRuta: '${ent['mld_ruta'] ?? ''}',
-      n: (ent['n'] as int?) ?? 0,
-      total: (ent['total'] as int?) ?? 0,
-      sal: '${ent['sal'] ?? ''}',
-      passMolde: '${ent['pass'] ?? ''}',
-      hfRepo: hfRepo,
-      hfToken: hfToken,
-      version: (ent['version'] as int?) ?? 0,
-      hashMld: '${ent['hash_mld'] ?? ''}',
-      hashSql: '${ent['hash_sql'] ?? ''}',
-      carpeta: '${ent['carpeta'] ?? ''}',
-    );
-    // Queda registrado como destino de ESE molde (varias cuentas).
-    await guardarDestino(
-      pass: pass,
-      nombre: nombre,
-      provider: 'huggingface',
-      accountId: await cuentaIdDeRepo(pass, hfRepo),
-      repo: hfRepo,
-      token: hfToken,
-    );
-  }
-
+  }) => IndiceHf.guardarHf(pass: pass, nombre: nombre, hfRepo: hfRepo, hfToken: hfToken);
   /// account_id de la cuenta HF que apunta a [repo] (o uno propio).
-  static Future<String> cuentaIdDeRepo(String pass, String repo) async {
-    final caja = await _caja(pass);
-    try {
-      final r = caja.db.select(
-        'SELECT account_id FROM cloud_accounts '
-        "WHERE provider = 'huggingface' AND destination = ? LIMIT 1;",
-        [repo],
-      );
-      if (r.isNotEmpty && '${r.first['account_id'] ?? ''}'.isNotEmpty) {
-        return '${r.first['account_id']}';
-      }
-    } catch (_) {
-      // sin cuentas todavía: se usa un id propio del repo.
-    } finally {
-      caja.cerrar();
-    }
-    return 'hf_manual_${base64Url.encode(utf8.encode(repo))}';
-  }
-
+  static Future<String> cuentaIdDeRepo(String pass, String repo) => IndiceHf.cuentaIdDeRepo(pass, repo);
   /// Destinos (cuentas) de un molde, en orden de prioridad.
   static Future<List<Map<String, Object?>>> destinosMolde({
     required String pass,
     required String nombre,
     String? provider,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      final rows = caja.db.select(
-        'SELECT nombre, provider, account_id, prioridad, repo, token, '
-        'chat_id, manifest_file_id, manifest_message_id, mld_size, '
-        'sql_file_id, sql_message_id, sql_size, updated_at, message_thread_id '
-        'FROM indice_destinos WHERE nombre = ?'
-        "${provider == null ? '' : ' AND provider = ?'} "
-        'ORDER BY prioridad ASC, updated_at ASC;',
-        [nombre, if (provider != null) provider],
-      );
-      return [
-        for (final r in rows)
-          {
-            'nombre': '${r['nombre'] ?? ''}',
-            'provider': '${r['provider'] ?? ''}',
-            'account_id': '${r['account_id'] ?? ''}',
-            'prioridad': (r['prioridad'] as int?) ?? 0,
-            'repo': '${r['repo'] ?? ''}',
-            'token': '${r['token'] ?? ''}',
-            'chat_id': '${r['chat_id'] ?? ''}',
-            'manifest_file_id': '${r['manifest_file_id'] ?? ''}',
-            'manifest_message_id': (r['manifest_message_id'] as int?) ?? 0,
-            'mld_size': (r['mld_size'] as int?) ?? 0,
-            'sql_file_id': '${r['sql_file_id'] ?? ''}',
-            'sql_message_id': (r['sql_message_id'] as int?) ?? 0,
-            'sql_size': (r['sql_size'] as int?) ?? 0,
-            'message_thread_id': (r['message_thread_id'] as int?),
-            'updated_at': (r['updated_at'] as int?) ?? 0,
-          },
-      ];
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  }) => IndiceHf.destinosMolde(pass: pass, nombre: nombre, provider: provider);
   /// Agrega/actualiza un destino del molde. Si es nuevo, va al final
   /// (prioridad = último + 1); si ya existía, conserva su prioridad.
   static Future<void> guardarDestino({
@@ -801,207 +616,32 @@ class Indice {
     int sqlMessageId = 0,
     int sqlSize = 0,
     int? messageThreadId,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      var p = prioridad;
-      final ex = caja.db.select(
-        'SELECT prioridad FROM indice_destinos '
-        'WHERE nombre = ? AND provider = ? AND account_id = ?;',
-        [nombre, provider, accountId],
-      );
-      if (p == null) {
-        if (ex.isNotEmpty) {
-          p = (ex.first['prioridad'] as int?) ?? 0;
-        } else {
-          final mx = caja.db.select(
-            'SELECT COALESCE(MAX(prioridad), -1) + 1 AS p '
-            'FROM indice_destinos WHERE nombre = ? AND provider = ?;',
-            [nombre, provider],
-          );
-          p = (mx.first['p'] as int?) ?? 0;
-        }
-      }
-      caja.db.execute(
-        'INSERT OR REPLACE INTO indice_destinos'
-        '(nombre, provider, account_id, prioridad, repo, token, chat_id, '
-        'manifest_file_id, manifest_message_id, mld_size, sql_file_id, '
-        'sql_message_id, sql_size, updated_at, message_thread_id) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
-        [
-          nombre,
-          provider,
-          accountId,
-          p,
-          repo,
-          token,
-          chatId,
-          manifestFileId,
-          manifestMessageId,
-          mldSize,
-          sqlFileId,
-          sqlMessageId,
-          sqlSize,
-          DateTime.now().millisecondsSinceEpoch,
-          messageThreadId,
-        ],
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  }) => IndiceHf.guardarDestino(pass: pass, nombre: nombre, provider: provider, accountId: accountId, prioridad: prioridad, repo: repo, token: token, chatId: chatId, manifestFileId: manifestFileId, manifestMessageId: manifestMessageId, mldSize: mldSize, sqlFileId: sqlFileId, sqlMessageId: sqlMessageId, sqlSize: sqlSize, messageThreadId: messageThreadId);
   static Future<void> quitarDestino({
     required String pass,
     required String nombre,
     required String provider,
     required String accountId,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      caja.db.execute(
-        'DELETE FROM indice_destinos '
-        'WHERE nombre = ? AND provider = ? AND account_id = ?;',
-        [nombre, provider, accountId],
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  }) => IndiceHf.quitarDestino(pass: pass, nombre: nombre, provider: provider, accountId: accountId);
   /// Reordena: el primero de [accountIds] queda con prioridad 0.
   static Future<void> reordenarDestinos({
     required String pass,
     required String nombre,
     required String provider,
     required List<String> accountIds,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      for (var i = 0; i < accountIds.length; i++) {
-        caja.db.execute(
-          'UPDATE indice_destinos SET prioridad = ? '
-          'WHERE nombre = ? AND provider = ? AND account_id = ?;',
-          [i, nombre, provider, accountIds[i]],
-        );
-      }
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  }) => IndiceHf.reordenarDestinos(pass: pass, nombre: nombre, provider: provider, accountIds: accountIds);
   /// Guarda el repo+token PROPIOS del índice (aparte de los moldes).
   /// No toca ningún molde: es para subir el índice solo, sin mezclar.
   static Future<void> guardarHfIndice({
     required String pass,
     required String hfRepo,
     required String hfToken,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      _tabla(caja.db);
-      caja.db.execute('DELETE FROM indice_hf;');
-      caja.db.execute('INSERT INTO indice_hf(repo, token) VALUES (?, ?);',
-          [hfRepo, hfToken]);
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  }) => IndiceHf.guardarHfIndice(pass: pass, hfRepo: hfRepo, hfToken: hfToken);
   /// Repo+token propios del índice ('' si no se guardaron).
-  static Future<({String repo, String token})> hfIndice(String pass) async {
-    final caja = await _caja(pass);
-    try {
-      _tabla(caja.db);
-      final r = caja.db.select('SELECT repo, token FROM indice_hf LIMIT 1;');
-      if (r.isEmpty) return (repo: '', token: '');
-      return (
-        repo: '${r.first['repo'] ?? ''}',
-        token: '${r.first['token'] ?? ''}'
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
+  static Future<({String repo, String token})> hfIndice(String pass) => IndiceHf.hfIndice(pass);
 
-  static Future<void> guardarBotTelegram({
-    required String pass,
-    required String token,
-    required String chatId,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      caja.db.execute('DELETE FROM telegram_bot_config;');
-      caja.db.execute(
-        'INSERT INTO telegram_bot_config(token, chat_id) VALUES (?, ?);',
-        [token.trim(), chatId.trim()],
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
-
-  static Future<List<CuentaNube>> cuentasNube(String pass) async {
-    final caja = await _caja(pass);
-    try {
-      _tabla(caja.db);
-      final migrated = caja.db.select(
-        'SELECT migration FROM config_migrations WHERE migration = ?;',
-        ['cloud_accounts_v1'],
-      );
-      if (migrated.isEmpty) {
-        final bot = caja.db.select(
-          'SELECT token, chat_id FROM telegram_bot_config LIMIT 1;',
-        );
-        if (bot.isNotEmpty &&
-            '${bot.first['token'] ?? ''}'.isNotEmpty &&
-            '${bot.first['chat_id'] ?? ''}'.isNotEmpty) {
-          caja.db.execute(
-            'INSERT OR IGNORE INTO cloud_accounts'
-            '(account_id, provider, name, destination, secret) '
-            'VALUES (?, ?, ?, ?, ?);',
-            [
-              'telegram_bot_legacy',
-              'telegram_bot',
-              'Bot Telegram anterior',
-              '${bot.first['chat_id']}',
-              '${bot.first['token']}',
-            ],
-          );
-        }
-        final hf = caja.db.select(
-          'SELECT DISTINCT hf_repo, hf_token FROM indice '
-          "WHERE COALESCE(hf_repo, '') != '' "
-          "AND COALESCE(hf_token, '') != '';",
-        );
-        for (final row in hf) {
-          final repo = '${row['hf_repo']}';
-          final token = '${row['hf_token']}';
-          final id = 'hf_legacy_${base64Url.encode(utf8.encode(repo))}';
-          caja.db.execute(
-            'INSERT OR IGNORE INTO cloud_accounts'
-            '(account_id, provider, name, destination, secret) '
-            'VALUES (?, ?, ?, ?, ?);',
-            [id, 'huggingface', repo, repo, token],
-          );
-        }
-        caja.db.execute(
-          'INSERT INTO config_migrations(migration) VALUES (?);',
-          ['cloud_accounts_v1'],
-        );
-      }
-      return [
-        for (final row in caja.db.select(
-          'SELECT account_id, provider, name, destination, secret '
-          'FROM cloud_accounts ORDER BY provider, name;',
-        ))
-          CuentaNube.fromRow(row)
-      ];
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  // --- dominio cuentas (indice_cuentas.dart): wrappers ---
+  static Future<List<CuentaNube>> cuentasNube(String pass) => IndiceCuentas.cuentasNube(pass);
   static Future<String> guardarCuentaNube({
     required String pass,
     required String provider,
@@ -1009,92 +649,24 @@ class Indice {
     required String destination,
     required String secret,
     String? id,
-  }) async {
-    if (!{'telegram_bot', 'huggingface', 'kaggle'}.contains(provider)) {
-      throw ArgumentError.value(provider, 'provider', 'Proveedor inválido');
-    }
-    if (name.trim().isEmpty ||
-        destination.trim().isEmpty ||
-        secret.trim().isEmpty) {
-      throw ArgumentError('Nombre, destino y credencial son obligatorios');
-    }
-    final accountId = id ??
-        '${provider}_${DateTime.now().microsecondsSinceEpoch}_'
-            '${Random.secure().nextInt(1 << 32).toRadixString(16)}';
-    final caja = await _caja(pass);
-    try {
-      _tabla(caja.db);
-      caja.db.execute(
-        'INSERT OR REPLACE INTO cloud_accounts'
-        '(account_id, provider, name, destination, secret) VALUES (?, ?, ?, ?, ?);',
-        [
-          accountId,
-          provider,
-          name.trim(),
-          destination.trim(),
-          secret.trim(),
-        ],
-      );
-    } finally {
-      caja.cerrar();
-    }
-    return accountId;
-  }
-
+  }) => IndiceCuentas.guardarCuentaNube(pass: pass, provider: provider, name: name, destination: destination, secret: secret, id: id);
   static Future<void> quitarCuentaNube({
     required String pass,
     required String id,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      _tabla(caja.db);
-      final referencias = caja.db.select(
-        'SELECT nombre FROM indice_telegram WHERE account_id = ? LIMIT 1;',
-        [id],
-      );
-      if (referencias.isNotEmpty) {
-        throw StateError(
-          'La cuenta está asociada al molde "${referencias.first['nombre']}". '
-          'No se puede quitar mientras ese respaldo dependa de ella.',
-        );
-      }
-      caja.db.execute(
-        'DELETE FROM cloud_accounts WHERE account_id = ?;',
-        [id],
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  }) => IndiceCuentas.quitarCuentaNube(pass: pass, id: id);
   static Future<CuentaNube?> cuentaNube({
     required String pass,
     required String id,
-  }) async {
-    final cuentas = await cuentasNube(pass);
-    for (final cuenta in cuentas) {
-      if (cuenta.id == id) return cuenta;
-    }
-    return null;
-  }
+  }) => IndiceCuentas.cuentaNube(pass: pass, id: id);
 
+  // --- dominio telegram (indice_telegram.dart): wrappers ---
+  static Future<void> guardarBotTelegram({
+    required String pass,
+    required String token,
+    required String chatId,
+  }) => IndiceTelegram.guardarBotTelegram(pass: pass, token: token, chatId: chatId);
   static Future<({String token, String chatId})> botTelegram(
-      String pass) async {
-    final caja = await _caja(pass);
-    try {
-      final rows = caja.db.select(
-        'SELECT token, chat_id FROM telegram_bot_config LIMIT 1;',
-      );
-      if (rows.isEmpty) return (token: '', chatId: '');
-      return (
-        token: '${rows.first['token'] ?? ''}',
-        chatId: '${rows.first['chat_id'] ?? ''}',
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+      String pass) => IndiceTelegram.botTelegram(pass);
   static Future<void> guardarManifiestoTelegram({
     required String pass,
     required String nombre,
@@ -1102,150 +674,37 @@ class Indice {
     required String chatId,
     required String fileId,
     int? messageThreadId,
-  }) async {
-    await guardarDestino(
-      pass: pass,
-      nombre: nombre,
-      provider: 'telegram_bot',
-      accountId: accountId,
-      chatId: chatId,
-      manifestFileId: fileId,
-      messageThreadId: messageThreadId,
-    );
-    final caja = await _caja(pass);
-    try {
-      caja.db.execute(
-        'DELETE FROM indice_telegram WHERE nombre = ?;',
-        [nombre],
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  }) => IndiceTelegram.guardarManifiestoTelegram(pass: pass, nombre: nombre, accountId: accountId, chatId: chatId, fileId: fileId, messageThreadId: messageThreadId);
   static Future<Map<String, Object?>?> manifiestoTelegram({
     required String pass,
     required String nombre,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      // Prioridad 0 = de esa cuenta se baja primero.
-      final destinos = caja.db.select(
-        'SELECT account_id, chat_id, manifest_file_id, manifest_message_id, '
-        'mld_size, sql_file_id, sql_message_id, sql_size, updated_at, '
-        'message_thread_id '
-        'FROM indice_destinos WHERE nombre = ? AND provider = ? '
-        'ORDER BY prioridad ASC, updated_at ASC LIMIT 1;',
-        [nombre, 'telegram_bot'],
-      );
-      if (destinos.isNotEmpty) {
-        final row = destinos.first;
-        return {
-          'modo': 'bot',
-          'account_id': '${row['account_id'] ?? ''}',
-          'chat_id': '${row['chat_id'] ?? ''}',
-          'manifest_file_id': '${row['manifest_file_id'] ?? ''}',
-          'manifest_message_id': (row['manifest_message_id'] as int?) ?? 0,
-          'mld_size': (row['mld_size'] as int?) ?? 0,
-          'sql_file_id': '${row['sql_file_id'] ?? ''}',
-          'sql_message_id': (row['sql_message_id'] as int?) ?? 0,
-          'sql_size': (row['sql_size'] as int?) ?? 0,
-          'message_thread_id': row['message_thread_id'] as int?,
-          'updated_at': (row['updated_at'] as int?) ?? 0,
-        };
-      }
-      final rows = caja.db.select(
-        'SELECT modo, account_id, chat_id, manifest_file_id, manifest_message_id, '
-        'mld_size, sql_file_id, sql_message_id, sql_size, updated_at, '
-        'message_thread_id '
-        'FROM indice_telegram WHERE nombre = ?;',
-        [nombre],
-      );
-      if (rows.isEmpty) return null;
-      final row = rows.first;
-      return {
-        'modo': '${row['modo'] ?? ''}',
-        'account_id': '${row['account_id'] ?? ''}',
-        'chat_id': '${row['chat_id'] ?? ''}',
-        'manifest_file_id': '${row['manifest_file_id'] ?? ''}',
-        'manifest_message_id': (row['manifest_message_id'] as int?) ?? 0,
-        'mld_size': (row['mld_size'] as int?) ?? 0,
-        'sql_file_id': '${row['sql_file_id'] ?? ''}',
-        'sql_message_id': (row['sql_message_id'] as int?) ?? 0,
-        'sql_size': (row['sql_size'] as int?) ?? 0,
-        'message_thread_id': row['message_thread_id'] as int?,
-        'updated_at': (row['updated_at'] as int?) ?? 0,
-      };
-    } finally {
-      caja.cerrar();
-    }
-  }
+  }) => IndiceTelegram.manifiestoTelegram(pass: pass, nombre: nombre);
+  static Future<Set<String>> moldesTelegram(String pass) => IndiceTelegram.moldesTelegram(pass);
+  static Future<void> guardarCredencialesTelegram({
+    required String pass,
+    required String apiId,
+    required String apiHash,
+  }) => IndiceTelegram.guardarCredencialesTelegram(pass: pass, apiId: apiId, apiHash: apiHash);
+      credencialesTelegram(String pass) => IndiceTelegram.credencialesTelegram(pass);
 
-  static Future<Set<String>> moldesTelegram(String pass) async {
-    final caja = await _caja(pass);
-    try {
-      final rows = caja.db.select(
-        'SELECT nombre FROM indice_destinos WHERE provider = ? '
-        'UNION SELECT nombre FROM indice_telegram WHERE modo = ?;',
-        ['telegram_bot', 'bot'],
-      );
-      return {
-        for (final row in rows)
-          if ('${row['nombre'] ?? ''}'.isNotEmpty) '${row['nombre']}',
-      };
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  // --- dominio kaggle (indice_kaggle.dart): wrappers ---
   /// Token de API de Kaggle (username + key), guardado en index.db cifrado.
   static Future<void> guardarCredencialesKaggle({
     required String pass,
     required String username,
     required String key,
-  }) async {
-    if (username.trim().isEmpty || key.trim().isEmpty) {
-      throw ArgumentError('username y key de Kaggle son obligatorios');
-    }
-    final caja = await _caja(pass);
-    try {
-      caja.db.execute('DELETE FROM kaggle_config;');
-      caja.db.execute(
-        'INSERT INTO kaggle_config(username, key) VALUES (?, ?);',
-        [username.trim(), key.trim()],
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  }) => IndiceKaggle.guardarCredencialesKaggle(pass: pass, username: username, key: key);
   static Future<({String username, String key})> credencialesKaggle(
-      String pass) async {
-    final caja = await _caja(pass);
-    try {
-      // Primero las cuentas nuevas (cloud_accounts), después el token
-      // único viejo (kaggle_config) para no perder lo ya guardado.
-      final r = caja.db.select(
-          "SELECT destination, secret FROM cloud_accounts "
-          "WHERE provider = 'kaggle' ORDER BY name LIMIT 1;");
-      if (r.isNotEmpty) {
-        return (
-          username: '${r.first['destination'] ?? ''}',
-          key: '${r.first['secret'] ?? ''}',
-        );
-      }
-      final viejo =
-          caja.db.select('SELECT username, key FROM kaggle_config LIMIT 1;');
-      if (viejo.isEmpty) return (username: '', key: '');
-      return (
-        username: '${viejo.first['username'] ?? ''}',
-        key: '${viejo.first['key'] ?? ''}',
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
+      String pass) => IndiceKaggle.credencialesKaggle(pass);
+  /// Anota que un molde ya se subió a Kaggle (slug del dataset).
+  static Future<void> guardarKaggleSubido({
+    required String pass,
+    required String molde,
+    required String slug,
+    String espacio = 'dataset',
+  }) => IndiceKaggle.guardarKaggleSubido(pass: pass, molde: molde, slug: slug, espacio: espacio);
 
+  // --- dominio servidor (indice_servidor.dart): wrappers ---
   /// Guarda (o pisa) el respaldo de un molde en un server P2P.
   static Future<void> guardarDestinoServer({
     required String pass,
@@ -1253,53 +712,12 @@ class Indice {
     required String server,
     int mldSize = 0,
     int sqlSize = 0,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      caja.db.execute(
-        'INSERT OR REPLACE INTO p2p_destinos'
-        '(nombre, server, mld_size, sql_size, updated_at) '
-        'VALUES (?, ?, ?, ?, ?);',
-        [
-          nombre,
-          server,
-          mldSize,
-          sqlSize,
-          DateTime.now().millisecondsSinceEpoch,
-        ],
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  }) => IndiceServidor.guardarDestinoServer(pass: pass, nombre: nombre, server: server, mldSize: mldSize, sqlSize: sqlSize);
   /// Servers que tienen respaldo de un molde (más reciente primero).
   static Future<List<Map<String, Object?>>> destinosServer({
     required String pass,
     required String nombre,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      return [
-        for (final r in caja.db.select(
-          'SELECT nombre, server, mld_size, sql_size, updated_at '
-          'FROM p2p_destinos WHERE nombre = ? '
-          'ORDER BY updated_at DESC;',
-          [nombre],
-        ))
-          {
-            'nombre': '${r['nombre'] ?? ''}',
-            'server': '${r['server'] ?? ''}',
-            'mld_size': (r['mld_size'] as int?) ?? 0,
-            'sql_size': (r['sql_size'] as int?) ?? 0,
-            'updated_at': (r['updated_at'] as int?) ?? 0,
-          },
-      ];
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  }) => IndiceServidor.destinosServer(pass: pass, nombre: nombre);
   /// Guarda (o pisa) un servidor P2P para reconectar y autenticar solo.
   static Future<void> guardarServidorP2P({
     String pass = '',
@@ -1308,351 +726,11 @@ class Indice {
     required String acceso,
     String pub = '',
     String npub = '',
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      caja.db.execute(
-        'INSERT OR REPLACE INTO p2p_servers'
-        '(nombre, url, master, acceso, pub, npub, updated_at) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?);',
-        [
-          nombre,
-          // La URL cambia (la IP no es identidad): no se guarda.
-          '',
-          master,
-          acceso,
-          pub,
-          npub,
-          DateTime.now().millisecondsSinceEpoch,
-        ],
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+  }) => IndiceServidor.guardarServidorP2P(pass: pass, nombre: nombre, master: master, acceso: acceso, pub: pub, npub: npub);
   static Future<List<Map<String, Object?>>> servidoresP2P(
-      [String pass = '']) async {
-    final caja = await _caja(pass);
-    try {
-      return caja.db.select(
-          'SELECT nombre, master, acceso, pub, npub FROM p2p_servers '
-          'ORDER BY nombre;');
-    } finally {
-      caja.cerrar();
-    }
-  }
-
+      [String pass = '']) => IndiceServidor.servidoresP2P(pass);
   static Future<void> quitarServidorP2P({
     String pass = '',
     required String nombre,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      caja.db.execute(
-          'DELETE FROM p2p_servers WHERE nombre = ?;', [nombre]);
-    } finally {
-      caja.cerrar();
-    }
-  }
-
-  /// Anota que un molde ya se subió a Kaggle (slug del dataset).
-  static Future<void> guardarKaggleSubido({
-    required String pass,
-    required String molde,
-    required String slug,
-    String espacio = 'dataset',
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      caja.db.execute(
-        'INSERT OR REPLACE INTO kaggle_subidos'
-        '(molde, slug, espacio, updated_at) VALUES (?, ?, ?, ?);',
-        [molde, slug, espacio, DateTime.now().millisecondsSinceEpoch],
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
-
-  /// Moldes ya subidos a Kaggle: molde -> (slug, espacio).
-  /// El espacio ('dataset' o 'model') dice de dónde recuperarlo.
-  static Future<Map<String, ({String slug, String espacio})>>
-      kaggleSubidos(String pass) async {
-    final caja = await _caja(pass);
-    try {
-      final filas = caja.db.select(
-          "SELECT molde, slug, COALESCE(espacio, 'dataset') AS espacio "
-          'FROM kaggle_subidos;');
-      return {
-        for (final f in filas)
-          '${f['molde']}': (
-            slug: '${f['slug']}',
-            espacio: '${f['espacio']}',
-          ),
-      };
-    } finally {
-      caja.cerrar();
-    }
-  }
-
-  static Future<void> guardarCredencialesTelegram({
-    required String pass,
-    required String apiId,
-    required String apiHash,
-  }) async {
-    final id = int.tryParse(apiId.trim());
-    if (id == null || id <= 0 || apiHash.trim().isEmpty) {
-      throw ArgumentError('API ID y API Hash de Telegram son obligatorios');
-    }
-    final caja = await _caja(pass);
-    try {
-      final previous = caja.db.select(
-        'SELECT database_key FROM telegram_user_config LIMIT 1;',
-      );
-      final databaseKey = previous.isEmpty
-          ? base64Encode(
-              List<int>.generate(32, (_) => Random.secure().nextInt(256)))
-          : '${previous.first['database_key'] ?? ''}';
-      caja.db.execute('DELETE FROM telegram_user_config;');
-      caja.db.execute(
-        'INSERT INTO telegram_user_config(api_id, api_hash, database_key) '
-        'VALUES (?, ?, ?);',
-        [id.toString(), apiHash.trim(), databaseKey],
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
-
-  static Future<({String apiId, String apiHash, String databaseKey})>
-      credencialesTelegram(String pass) async {
-    final caja = await _caja(pass);
-    try {
-      final rows = caja.db.select(
-        'SELECT api_id, api_hash, database_key '
-        'FROM telegram_user_config LIMIT 1;',
-      );
-      if (rows.isEmpty) {
-        return (apiId: '', apiHash: '', databaseKey: '');
-      }
-      return (
-        apiId: '${rows.first['api_id'] ?? ''}',
-        apiHash: '${rows.first['api_hash'] ?? ''}',
-        databaseKey: '${rows.first['database_key'] ?? ''}',
-      );
-    } finally {
-      caja.cerrar();
-    }
-  }
-
-  /// Guarda los hash256 con que viven .mld/.sql en HF. No toca lo demás.
-  static Future<void> guardarHash({
-    required String pass,
-    required String nombre,
-    required String hashMld,
-    required String hashSql,
-  }) async {
-    final ent = await entrada(pass: pass, nombre: nombre);
-    if (ent == null) {
-      throw StateError('índice: "$nombre" no existe');
-    }
-    await registrar(
-      pass: pass,
-      nombre: nombre,
-      dbRuta: '${ent['db_ruta'] ?? ''}',
-      mldRuta: '${ent['mld_ruta'] ?? ''}',
-      n: (ent['n'] as int?) ?? 0,
-      total: (ent['total'] as int?) ?? 0,
-      sal: '${ent['sal'] ?? ''}',
-      passMolde: '${ent['pass'] ?? ''}',
-      hfRepo: '${ent['hf_repo'] ?? ''}',
-      hfToken: '${ent['hf_token'] ?? ''}',
-      version: (ent['version'] as int?) ?? 0,
-      hashMld: hashMld,
-      hashSql: hashSql,
-    );
-  }
-
-  /// Mueve un molde a otra carpeta DEL ÍNDICE (anidar, solo índice:
-  /// ni SQL ni .mld se tocan). '' = raíz.
-  /// Normaliza una carpeta del índice: sin `/` inicial ni final,
-  /// sin dobles, `\` → `/`. Un `/` suelto o vacío = raíz ('').
-  /// Sin esto, `/a` y `a` son grupos distintos y el molde "desaparece".
-  static String sanearCarpeta(String carpeta) {
-    var cp = carpeta.trim().replaceAll('\\', '/');
-    cp = cp.replaceAll(RegExp(r'/+'), '/');
-    cp = cp.replaceAll(RegExp(r'^/|/$'), '');
-    return cp;
-  }
-
-  static Future<void> mover({
-    required String pass,
-    required String nombre,
-    required String carpeta,
-  }) async {
-    final ent = await entrada(pass: pass, nombre: nombre);
-    if (ent == null) {
-      throw StateError('índice: "$nombre" no existe');
-    }
-    final cp = sanearCarpeta(carpeta);
-    if (cp.contains('..')) {
-      throw ArgumentError('índice: carpeta inválida "$carpeta"');
-    }
-    await registrar(
-      pass: pass,
-      nombre: nombre,
-      dbRuta: '${ent['db_ruta'] ?? ''}',
-      mldRuta: '${ent['mld_ruta'] ?? ''}',
-      n: (ent['n'] as int?) ?? 0,
-      total: (ent['total'] as int?) ?? 0,
-      sal: '${ent['sal'] ?? ''}',
-      passMolde: '${ent['pass'] ?? ''}',
-      hfRepo: '${ent['hf_repo'] ?? ''}',
-      hfToken: '${ent['hf_token'] ?? ''}',
-      version: (ent['version'] as int?) ?? 0,
-      hashMld: '${ent['hash_mld'] ?? ''}',
-      hashSql: '${ent['hash_sql'] ?? ''}',
-      carpeta: cp,
-    );
-  }
-
-  /// Marca la versión remota recién subida de un molde.
-  static Future<void> marcarVersion({
-    required String pass,
-    required String nombre,
-    required int version,
-  }) async {
-    final ent = await entrada(pass: pass, nombre: nombre);
-    if (ent == null) return;
-    await registrar(
-      pass: pass,
-      nombre: nombre,
-      dbRuta: '${ent['db_ruta'] ?? ''}',
-      mldRuta: '${ent['mld_ruta'] ?? ''}',
-      n: (ent['n'] as int?) ?? 0,
-      total: (ent['total'] as int?) ?? 0,
-      sal: '${ent['sal'] ?? ''}',
-      passMolde: '${ent['pass'] ?? ''}',
-      hfRepo: '${ent['hf_repo'] ?? ''}',
-      hfToken: '${ent['hf_token'] ?? ''}',
-      version: version,
-    );
-  }
-
-  /// Edita a mano las rutas de una entrada (por si el archivo está
-  /// en un lugar no físico: URL, IP, etc.). No valida nada: si la
-  /// ruta no abre, el error sale al abrir el molde.
-  static Future<void> actualizarRutas({
-    required String pass,
-    required String nombre,
-    required String dbRuta,
-    required String mldRuta,
-    String? passMolde,
-    String? passSql,
-    String? alias,
-  }) async {
-    final ent = await entrada(pass: pass, nombre: nombre);
-    if (ent == null) {
-      throw StateError('índice: "$nombre" no existe');
-    }
-    await registrar(
-      pass: pass,
-      nombre: nombre,
-      dbRuta: dbRuta.isEmpty ? '${ent['db_ruta'] ?? ''}' : dbRuta,
-      mldRuta: mldRuta.isEmpty ? '${ent['mld_ruta'] ?? ''}' : mldRuta,
-      n: (ent['n'] as int?) ?? 0,
-      total: (ent['total'] as int?) ?? 0,
-      sal: '${ent['sal'] ?? ''}',
-      passMolde: passMolde ?? '${ent['pass'] ?? ''}',
-      passSql: passSql ?? '${ent['pass_sql'] ?? ''}',
-      hfRepo: '${ent['hf_repo'] ?? ''}',
-      hfToken: '${ent['hf_token'] ?? ''}',
-      version: (ent['version'] as int?) ?? 0,
-      alias: alias ?? '${ent['alias'] ?? ''}',
-    );
-  }
-
-  /// Renombra una carpeta del índice (solo `carpeta`, no toca .mld/SQL).
-  static Future<void> renombrarCarpeta(
-    String pass,
-    String de,
-    String a,
-  ) async {
-    final caja = await _caja(pass);
-    try {
-      final filas = caja.db.select('SELECT nombre, carpeta FROM indice;');
-      for (final r in filas) {
-        final c = '${r['carpeta'] ?? ''}';
-        if (c != de && !c.startsWith('$de/')) continue;
-        final nuevo = a.isEmpty ? '' : '$a${c.substring(de.length)}';
-        caja.db.execute('UPDATE indice SET carpeta = ? WHERE nombre = ?;', [
-          nuevo,
-          '${r['nombre']}',
-        ]);
-      }
-    } finally {
-      caja.cerrar();
-    }
-  }
-
-  static Future<void> quitar({
-    required String pass,
-    required String nombre,
-  }) async {
-    final caja = await _caja(pass);
-    try {
-      caja.db.execute('DELETE FROM indice WHERE nombre = ?;', [nombre]);
-      caja.db
-          .execute('DELETE FROM indice_telegram WHERE nombre = ?;', [nombre]);
-    } finally {
-      caja.cerrar();
-    }
-  }
-
-  /// Escaneo inverso: "esta SQL, ¿tiene algún molde?"
-  /// Abre la SQL, lee su tabla de moldes (la SQL sabe dónde está
-  /// cada .mld) y registra cada hallazgo con dbRuta = esta SQL.
-  /// El índice aprende dónde está cada SQL. Retorna los nombres.
-  static Future<List<String>> escanearSql({
-    required String pass,
-    required String sqlPath,
-    String claveSql = '',
-  }) async {
-    final caja = CajaSql();
-    await caja.abrirRuta(sqlPath, clave: claveSql);
-    try {
-      late final List<Map<String, Object?>> filas;
-      try {
-        filas = caja.listar(MediaBase.tablaMoldes, por: 'nombre');
-      } catch (_) {
-        return [];
-      }
-      final nombres = <String>[];
-      for (final f in filas) {
-        final nombre = '${f['nombre'] ?? ''}';
-        if (nombre.isEmpty || nombres.contains(nombre)) continue;
-        final legacy = '${f['nombre_c'] ?? ''}'.isNotEmpty;
-        await registrar(
-          pass: pass,
-          nombre: nombre,
-          dbRuta: sqlPath,
-          mldRuta: '${f['ruta'] ?? ''}',
-          n: 0,
-          total: (f['total'] as int?) ?? 0,
-          sal: '${f['sal'] ?? ''}',
-        );
-        nombres.add(nombre);
-        if (legacy) {
-          log?.call('⚠ "$nombre": SQL legacy (nombres/tags cifrados '
-              'a mano) en $sqlPath');
-        } else {
-          log?.call('· "$nombre": SQL nueva (bruto) en $sqlPath');
-        }
-      }
-      return nombres;
-    } finally {
-      caja.cerrar();
-    }
-  }
+  }) => IndiceServidor.quitarServidorP2P(pass: pass, nombre: nombre);
 }
