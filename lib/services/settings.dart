@@ -24,6 +24,11 @@ class Settings {
   /// Partes crudas de Telegram a conservar en disco (0 = sin caché).
   int tgPartesCacheMax = 100;
 
+  /// Llamadas acumuladas por fuente de rango sin .mld local
+  /// ('huggingface', 'telegram', 'kaggle', 'servidor'). El pool de
+  /// fuentes elige la menos llamada (ver mediablock/fuente_rango.dart).
+  Map<String, int> fuenteRangoLlamadas = {};
+
   /// Servidores del enchufe P2P SOLO en memoria: [{nombre, pin, pub, npub}].
   /// La única copia persistente está en `indice.db` (tabla `p2p_servers`,
   /// cifrada). app.db no guarda servidores, claves P2P ni ningún pass.
@@ -107,6 +112,12 @@ class Settings {
       mediaShowUri = map['mediaShowUri'] as bool? ?? false;
       themeMode = (map['themeMode'] as int?) ?? 0;
       tgPartesCacheMax = (map['tgPartesCacheMax'] as num?)?.toInt() ?? 100;
+      final fr = map['fuenteRangoLlamadas'];
+      if (fr is Map) {
+        fuenteRangoLlamadas = {
+          for (final e in fr.entries) '${e.key}': (e.value as num?)?.toInt() ?? 0,
+        };
+      }
       // app.db solo guarda configuración de la app. Nada de servidores,
       // claves P2P ni passes: si quedó alguna clave vieja, se ignora y se
       // borra al reescribir el ajuste.
@@ -129,6 +140,7 @@ class Settings {
         'mediaShowUri': mediaShowUri,
         'themeMode': themeMode,
         'tgPartesCacheMax': tgPartesCacheMax,
+        'fuenteRangoLlamadas': fuenteRangoLlamadas,
       };
       final plain = utf8.encode(jsonEncode(map));
       await AppDb.guardar('ajustes', Uint8List.fromList(plain));

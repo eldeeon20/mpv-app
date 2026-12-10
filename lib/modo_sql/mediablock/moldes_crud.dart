@@ -477,8 +477,9 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       }
       // USER abre su SQL (info+filas); el server solo abre el .mld.
       // Sin tu SQL el server no sabe qué trae el molde.
-      // Sin .mld local no se rompe: los trozos vienen de HF por
-      // rangos (remoto) y quedan en caché (solo lo pedido).
+      // Sin .mld local no se rompe: los trozos vienen por rangos
+      // de la nube/servidor con respaldo (remoto, ver pool en
+      // fuente_rango.dart) y quedan en caché (solo lo pedido).
       MoldeAbierto? m;
       try {
         m = await MediaServer.abrir(rutaMld: info.ruta);
@@ -489,6 +490,10 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       // trae la propia SQL en `ruta` o columna `hf`): pedirRango
       // lo usa solo para los trozos que la caché no tiene.
       // Hay archivo local? manda ese; si no, el gemelo HF.
+      // Fuentes de rango candidatas: solo donde el molde tiene
+      // respaldo. El pool (fuente_rango.dart) elige la menos llamada
+      // y salta a la siguiente si esa fuente falla.
+      final fuentesRango = <FuenteRango>[];
       try {
         var repo = '';
         var token = '';
@@ -515,22 +520,21 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           if (hm.isNotEmpty) archivo = '$hm.mld';
         }
         if (repo.isNotEmpty && token.isNotEmpty) {
-          CreateMoldeSql.remoto = (molde, absoluto, largo) => PuenteHf.rangoMld(
-                repo: repo,
-                nombre: molde,
-                start: absoluto,
-                // HTTP Range inclusivo: [absoluto, absoluto+largo).
-                end: absoluto + largo - 1,
-                token: token,
-                archivo: archivo,
-              );
+          fuentesRango.add(FuenteRango(
+            'huggingface',
+            (molde, absoluto, largo) => PuenteHf.rangoMld(
+              repo: repo,
+              nombre: molde,
+              start: absoluto,
+              // HTTP Range inclusivo: [absoluto, absoluto+largo).
+              end: absoluto + largo - 1,
+              token: token,
+              archivo: archivo,
+            ),
+          ));
           _add('· remoto HF listo ($repo: solo lo no cacheado)');
-        } else {
-          CreateMoldeSql.remoto = null;
         }
-      } catch (_) {
-        CreateMoldeSql.remoto = null;
-      }
+      } catch (_) {}
       try {
         final passIndice = await _passIndice();
         final teleMeta = await Indice.manifiestoTelegram(
@@ -567,48 +571,102 @@ extension MoldesCrudExt on _MediaBlockScreenState {
           if (tamanoEsperado > 0 && manifest.size != tamanoEsperado) {
             throw StateError('hash.db no coincide con index.db');
           }
-          CreateMoldeSql.remoto =
-              (molde, absoluto, largo) => _telegramBot.leerRango(
-                    token: legacy.token,
-                    molde: molde,
-                    manifest: manifest,
-                    start: absoluto,
-                    length: largo,
-                  );
+          fuentesRango.add(FuenteRango(
+            'telegram',
+            (molde, absoluto, largo) => _telegramBot.leerRango(
+              token: legacy.token,
+              molde: molde,
+              manifest: manifest,
+              start: absoluto,
+              length: largo,
+            ),
+          ));
           _add('· remoto Telegram Bot API validado; '
               'hash.db desencriptado en memoria para rangos');
         }
       } catch (e) {
-        CreateMoldeSql.remoto = null;
         _add('⚠ remoto Bot API no disponible: $e');
       }
-      // Kaggle como fuente de rangos si HF/Telegram no están.
-      if (CreateMoldeSql.remoto == null) {
-        try {
-          final passIndice = await _passIndice();
-          final cred = await Indice.credencialesKaggle(passIndice);
-          final subidos = await Indice.kaggleSubidos(passIndice);
-          final infoKaggle = subidos[nombre];
-          if (cred.username.isNotEmpty &&
-              cred.key.isNotEmpty &&
-              infoKaggle != null) {
-            CreateMoldeSql.remoto = (molde, absoluto, largo) =>
-                _kaggle.leerRango(
-                  user: cred.username,
-                  key: cred.key,
-                  owner: cred.username,
-                  dataset: infoKaggle.slug,
-                  archivo: '$molde.mld',
-                  inicio: absoluto,
-                  largo: largo,
-                );
-            _add('· remoto Kaggle listo (${infoKaggle.espacio}: '
-                '${infoKaggle.slug}, solo lo no cacheado)');
-          }
-        } catch (e) {
-          _add('⚠ remoto Kaggle no disponible: $e');
+      // Kaggle como fuente de rango si el molde tiene respaldo ahi
+      // (credenciales guardadas + entrada en kaggleSubidos).
+      try {
+        final passIndice = await _passIndice();
+        final cred = await Indice.credencialesKaggle(passIndice);
+        final subidos = await Indice.kaggleSubidos(passIndice);
+        final infoKaggle = subidos[nombre];
+        if (cred.username.isNotEmpty &&
+            cred.key.isNotEmpty &&
+            infoKaggle != null) {
+          fuentesRango.add(FuenteRango(
+            'kaggle',
+            (molde, absoluto, largo) => _kaggle.leerRango(
+              user: cred.username,
+              key: cred.key,
+              owner: cred.username,
+              dataset: infoKaggle.slug,
+              archivo: '$molde.mld',
+              inicio: absoluto,
+              largo: largo,
+            ),
+          ));
+          _add('· remoto Kaggle listo (${infoKaggle.espacio}: '
+              '${infoKaggle.slug}, solo lo no cacheado)');
         }
+      } catch (e) {
+        _add('⚠ remoto Kaggle no disponible: $e');
       }
+      // Servidor de bloques como cuarta fuente: solo si el molde
+      // esta registrado en un server ACTIVO (conectado y
+      // autenticado) y el indice trae su hash_mld (asi se llama
+      // el archivo en el server).
+      try {
+        final passIndice = await _passIndice();
+        final destinosSrv =
+            await Indice.destinosServer(pass: passIndice, nombre: nombre);
+        if (destinosSrv.isNotEmpty) {
+          final p2p = MediaBlockP2P.instancia;
+          ConexionP2P? conexionSrv;
+          for (final d in destinosSrv) {
+            final repoSrv = '${d['server'] ?? ''}';
+            for (final c in p2p.conexiones.values) {
+              if (repoSrv.isNotEmpty &&
+                  c.nombre == repoSrv &&
+                  c.autenticado &&
+                  c.conectado) {
+                conexionSrv = c;
+                break;
+              }
+            }
+            if (conexionSrv != null) break;
+          }
+          if (conexionSrv != null) {
+            final entSrv =
+                await Indice.entrada(pass: passIndice, nombre: nombre);
+            final hashMldSrv = '${entSrv?['hash_mld'] ?? ''}';
+            if (hashMldSrv.isNotEmpty) {
+              final conexion = conexionSrv;
+              final archivoSrv = '$hashMldSrv.mld';
+              fuentesRango.add(FuenteRango(
+                'servidor',
+                (molde, absoluto, largo) =>
+                    FuenteRangoPool.rangoDesdeServer(
+                  conexion,
+                  archivoSrv,
+                  absoluto,
+                  largo,
+                ),
+              ));
+              _add('· remoto Servidor listo (${conexion.nombre}: '
+                  '$archivoSrv, solo lo no cacheado)');
+            }
+          }
+        }
+      } catch (e) {
+        _add('⚠ remoto Servidor no disponible: $e');
+      }
+      // Pool: la menos llamada primero; si falla, la siguiente.
+      CreateMoldeSql.remoto =
+          FuenteRangoPool.remotoDe(nombre, fuentesRango, log: _add);
       if (m == null && CreateMoldeSql.remoto == null) {
         _add('⚠ "$nombre" no tiene .mld local ni una copia remota configurada. '
             'Si la copia está en Telegram, restaurá el respaldo actualizado '

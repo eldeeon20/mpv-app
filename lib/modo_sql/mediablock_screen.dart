@@ -67,6 +67,7 @@ part 'mediablock/hf_flujos_servidor.dart';
 part 'mediablock/hf_config.dart';
 part 'mediablock/cuentas.dart';
 part 'mediablock/widgets_mb.dart';
+part 'mediablock/fuente_rango.dart';
 
 /// MediaBlock: crear molde desde una carpeta (recursiva, todo
 /// cifrado en UN solo .mld), abrirlo, listar archivos y pedir rangos.
