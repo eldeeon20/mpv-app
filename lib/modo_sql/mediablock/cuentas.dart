@@ -14,10 +14,15 @@ extension CuentasExt on _MediaBlockScreenState {
       try {
         servidores = await Indice.servidoresP2P(pass);
       } catch (_) {}
+      List<String> destinosHf = const [];
+      try {
+        destinosHf = await Indice.destinosHf(pass);
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _cuentasNube = accounts;
         _p2pServidoresCuentas = servidores;
+        _destinosHfCuentas = destinosHf;
       });
     } catch (e) {
       _add('✗ leer cuentas: $e');
@@ -428,8 +433,11 @@ extension CuentasExt on _MediaBlockScreenState {
     final hf =
         _cuentasNube.where((a) => a.proveedor == 'huggingface').toList();
     final kg = _cuentasNube.where((a) => a.proveedor == 'kaggle').toList();
-    final vacia =
-        tg.isEmpty && hf.isEmpty && kg.isEmpty && _p2pServidoresCuentas.isEmpty;
+    final vacia = tg.isEmpty &&
+        hf.isEmpty &&
+        kg.isEmpty &&
+        _p2pServidoresCuentas.isEmpty &&
+        _destinosHfCuentas.isEmpty;
 
     Widget grupo(String titulo, IconData icono, List<CuentaNube> cuentas) {
       if (cuentas.isEmpty) return const SizedBox.shrink();
@@ -478,6 +486,23 @@ extension CuentasExt on _MediaBlockScreenState {
           grupo('Telegram Bot API', Icons.send_rounded, tg),
           grupo('Hugging Face', Icons.cloud_rounded, hf),
           grupo('Kaggle', Icons.science_outlined, kg),
+          if (_destinosHfCuentas.isNotEmpty) ...[
+            _seccionTitulo(
+                'Destinos HF (${_destinosHfCuentas.length})',
+                Icons.cloud_rounded),
+            for (final repo in _destinosHfCuentas)
+              Card(
+                margin: const EdgeInsets.only(bottom: 6),
+                child: ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.cloud_rounded),
+                  title: Text(repo),
+                  subtitle: const Text(
+                      'destino por molde, sin cuenta registrada',
+                      style: TextStyle(fontSize: 11)),
+                ),
+              ),
+          ],
           if (_p2pServidoresCuentas.isNotEmpty) ...[
             MbSeccionTitulo(
                 'Servidores P2P (${_p2pServidoresCuentas.length})',

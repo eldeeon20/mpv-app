@@ -407,6 +407,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   final _filtroMoldesCtrl = TextEditingController();
   List<CuentaNube> _cuentasNube = [];
   List<Map<String, Object?>> _p2pServidoresCuentas = [];
+  List<String> _destinosHfCuentas = [];
   final _adminScrollCtrl = ScrollController();
 
   /// Server mira el MOLDE, user mira la SQL: la SQL (tool) da info +

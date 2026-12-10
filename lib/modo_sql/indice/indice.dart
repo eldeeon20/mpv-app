@@ -642,6 +642,7 @@ class Indice {
 
   // --- dominio cuentas (indice_cuentas.dart): wrappers ---
   static Future<List<CuentaNube>> cuentasNube(String pass) => IndiceCuentas.cuentasNube(pass);
+  static Future<List<String>> destinosHf(String pass) => IndiceCuentas.destinosHf(pass);
   static Future<String> guardarCuentaNube({
     required String pass,
     required String provider,
