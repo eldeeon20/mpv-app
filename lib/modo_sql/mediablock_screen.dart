@@ -309,22 +309,34 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     // Ajustes y Cuentas ya no van en la barra inferior: el drawer
     // los abre como panel a pantalla casi completa.
     if (tab == 4 || tab == 5) {
-      if (tab == 5) _refrescarCuentasNube();
-      showDialog<void>(
-        context: context,
-        builder: (_) => Dialog(
-          insetPadding: const EdgeInsets.all(12),
-          child: SizedBox(
-            width: double.maxFinite,
-            height: MediaQuery.sizeOf(context).height * 0.85,
-            child: tab == 4 ? _tabAdmin() : _tabCuentas(),
-          ),
-        ),
-      );
+      if (tab == 5) {
+        // Esperar la lectura ANTES de abrir: el diálogo no se reconstruye
+        // cuando el refresco termina y mostraba la lista vacía anterior.
+        unawaited(_refrescarCuentasNube().then((_) {
+          if (!mounted) return;
+          _abrirPanel(tab);
+        }));
+        return;
+      }
+      _abrirPanel(tab);
       return;
     }
     if (tab >= _tabs.length) return;
     _tabs.animateTo(tab);
+  }
+
+  void _abrirPanel(int tab) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        insetPadding: const EdgeInsets.all(12),
+        child: SizedBox(
+          width: double.maxFinite,
+          height: MediaQuery.sizeOf(context).height * 0.85,
+          child: tab == 4 ? _tabAdmin() : _tabCuentas(),
+        ),
+      ),
+    );
   }
 
   /// Debounce de búsqueda de archivos/tags sobre las filas ya cargadas.
@@ -383,6 +395,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   /// Filtro por nombre/carpeta en Moldes.
   final _filtroMoldesCtrl = TextEditingController();
   List<CuentaNube> _cuentasNube = [];
+  List<Map<String, Object?>> _p2pServidoresCuentas = [];
   final _adminScrollCtrl = ScrollController();
 
   /// Server mira el MOLDE, user mira la SQL: la SQL (tool) da info +

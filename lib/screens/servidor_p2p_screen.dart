@@ -104,14 +104,23 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       // Solo se relee si no hay lista en memoria: abrir `indice.db` cifrado
       // deriva la clave de sqlite3mc en el hilo de UI y en cada entrada
       // producía el tirón/congelamiento.
-      if (Indice.desbloqueado &&
-          _servidores.isEmpty &&
-          !IdentidadP2P.instancia.activo &&
-          !_p2p.hayEscucha &&
-          !_p2p.hayConexion) {
-        await _cargarDelIndice(silencioso: true);
-        if (!mounted) return;
+      // Si el índice se desbloquea con esta pantalla ya abierta (venís
+      // de Moldes), la lista se completa sola sin reabrir la pantalla.
+      for (var i = 0; i < 30 && _servidores.isEmpty && mounted; i++) {
+        if (Settings.instance.p2pServers.isNotEmpty) {
+          setState(() => _servidores = [...Settings.instance.p2pServers]);
+          break;
+        }
+        if (Indice.desbloqueado &&
+            !IdentidadP2P.instancia.activo &&
+            !_p2p.hayEscucha &&
+            !_p2p.hayConexion) {
+          await _cargarDelIndice(silencioso: true);
+          break;
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
       }
+      if (!mounted) return;
       if (_servidores.isNotEmpty) {
         // Primer guardado CON master (el primero puede no tenerla).
         Map<String, dynamic>? conPin;

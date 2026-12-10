@@ -3,14 +3,22 @@ part of '../mediablock_screen.dart';
 extension CuentasExt on _MediaBlockScreenState {
   Future<void> _refrescarCuentasNube() async {
     try {
-      final pass = await _passIndice();
+      var pass = await _passIndice();
+      if (pass.isEmpty) pass = Indice.passSesion;
       if (pass.isEmpty) {
         _add('· ingresá la clave del índice para gestionar cuentas');
         return;
       }
       final accounts = await Indice.cuentasNube(pass);
+      List<Map<String, Object?>> servidores = const [];
+      try {
+        servidores = await Indice.servidoresP2P(pass);
+      } catch (_) {}
       if (!mounted) return;
-      setState(() => _cuentasNube = accounts);
+      setState(() {
+        _cuentasNube = accounts;
+        _p2pServidoresCuentas = servidores;
+      });
     } catch (e) {
       _add('✗ leer cuentas: $e');
     }
@@ -374,7 +382,7 @@ extension CuentasExt on _MediaBlockScreenState {
                             fontSize: 20,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.4)),
-                    Text('Telegram · Hugging Face · Kaggle · TDLib',
+                    Text('Telegram · Hugging Face · Kaggle · Servers · TDLib',
                         style: TextStyle(
                             fontSize: 11, color: Paleta.suave(context))),
                   ],
@@ -420,7 +428,8 @@ extension CuentasExt on _MediaBlockScreenState {
     final hf =
         _cuentasNube.where((a) => a.proveedor == 'huggingface').toList();
     final kg = _cuentasNube.where((a) => a.proveedor == 'kaggle').toList();
-    final vacia = tg.isEmpty && hf.isEmpty && kg.isEmpty;
+    final vacia =
+        tg.isEmpty && hf.isEmpty && kg.isEmpty && _p2pServidoresCuentas.isEmpty;
 
     Widget grupo(String titulo, IconData icono, List<CuentaNube> cuentas) {
       if (cuentas.isEmpty) return const SizedBox.shrink();
@@ -469,6 +478,28 @@ extension CuentasExt on _MediaBlockScreenState {
           grupo('Telegram Bot API', Icons.send_rounded, tg),
           grupo('Hugging Face', Icons.cloud_rounded, hf),
           grupo('Kaggle', Icons.science_outlined, kg),
+          if (_p2pServidoresCuentas.isNotEmpty) ...[
+            _seccionTitulo(
+                'Servidores P2P (${_p2pServidoresCuentas.length})',
+                Icons.dns_rounded),
+            for (final s in _p2pServidoresCuentas)
+              Card(
+                margin: const EdgeInsets.only(bottom: 6),
+                child: ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.dns_rounded),
+                  title: Text('${s['nombre'] ?? 'server'}'),
+                  subtitle: Text(
+                    '${s['npub'] ?? ''}'.isNotEmpty
+                        ? '${s['npub']}'
+                        : '${s['pub'] ?? ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                ),
+              ),
+          ],
         ],
       ],
     );
