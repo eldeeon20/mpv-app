@@ -510,7 +510,7 @@ extension CuentasExt on _MediaBlockScreenState {
           grupo('Hugging Face', Icons.cloud_rounded, hf),
           grupo('Kaggle', Icons.science_outlined, kg),
           if (_destinosHfCuentas.isNotEmpty) ...[
-            _seccionTitulo(
+            MbSeccionTitulo(
                 'Destinos HF (${_destinosHfCuentas.length})',
                 Icons.cloud_rounded),
             for (final repo in _destinosHfCuentas)
