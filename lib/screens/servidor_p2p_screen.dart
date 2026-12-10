@@ -120,6 +120,21 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
         if (_accesoCtrl.text.isEmpty) _accesoCtrl.text = '${elegido['pin'] ?? ''}';
         unawaited(_asegurarIdentidad());
       }
+      // LAN/WAN copiables aunque ya estuviera escuchando (chips como antes).
+      try {
+        final lan = await Upnp.ipLocal();
+        if (!mounted) return;
+        final puerto = int.tryParse(_puertoCtrl.text.trim()) ?? 9999;
+        final lanUrl = 'ws://$lan:$puerto/ws';
+        final wan = Settings.instance.p2pUltimaWan;
+        setState(() {
+          _estados = {
+            ..._estados,
+            'lan': lanUrl,
+            if (wan.isNotEmpty && wan != lanUrl) 'wan': wan,
+          };
+        });
+      } catch (_) {}
     });
     _sub = _p2p.mensajes.listen(_alMensaje);
     _subEstados = _p2p.estados.listen((e) {
@@ -1391,7 +1406,7 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
             ),
         ],
         const SizedBox(height: 12),
-        if (!_conectado) ...[
+        ...[
           if (_servidores.isNotEmpty) ...[
             Row(children: [
               Expanded(
@@ -1482,7 +1497,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
               label: const Text('Escuchar'),
             ),
           ]),
-        ] else ...[
+        ],
+        if (_conectado) ...[
           Row(children: [
             Icon(
                 _p2p.conectado
