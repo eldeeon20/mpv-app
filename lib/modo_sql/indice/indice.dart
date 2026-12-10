@@ -516,8 +516,7 @@ class Indice {
         var serverRepo = '';
         try {
           final destSrv = caja.db.select(
-            "SELECT COALESCE(NULLIF(repo, ''), account_id) AS repo "
-            'FROM indice_destinos '
+            'SELECT account_id AS repo FROM indice_destinos '
             'WHERE nombre = ? AND provider = ? '
             'ORDER BY updated_at DESC LIMIT 1;',
             [nombre, 'p2p_server'],
