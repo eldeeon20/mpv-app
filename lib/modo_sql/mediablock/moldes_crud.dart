@@ -327,6 +327,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       _entradas.clear();
       _hfInfo.clear();
       _serverInfoPorMolde.clear();
+      _kaggleInfoPorMolde.clear();
       _telegramBotMoldes
         ..clear()
         ..addAll(await Indice.moldesTelegram(p));
@@ -383,6 +384,8 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         }
         final srvNombre = '${m['server_nombre'] ?? ''}';
         if (srvNombre.isNotEmpty) _serverInfoPorMolde[nombre] = srvNombre;
+        final kgSlug = '${m['kaggle_slug'] ?? ''}';
+        if (kgSlug.isNotEmpty) _kaggleInfoPorMolde[nombre] = kgSlug;
         final pm = '${m['pass'] ?? ''}';
         if (pm.isNotEmpty) _passPorMolde[nombre] = pm;
         final ps = '${m['pass_sql'] ?? ''}';

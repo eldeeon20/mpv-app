@@ -531,6 +531,19 @@ class Indice {
             serverNombre = '${destSrv.first['server'] ?? ''}';
           }
         } catch (_) {}
+        var kaggleSlug = '';
+        var kaggleEspacio = '';
+        try {
+          final kg = caja.db.select(
+            'SELECT slug, espacio FROM kaggle_subidos '
+            'WHERE molde = ? LIMIT 1;',
+            [nombre],
+          );
+          if (kg.isNotEmpty) {
+            kaggleSlug = '${kg.first['slug'] ?? ''}';
+            kaggleEspacio = '${kg.first['espacio'] ?? ''}';
+          }
+        } catch (_) {}
         out.add({
           'nombre': nombre,
           'db': sql,
@@ -555,6 +568,8 @@ class Indice {
           'carpeta': '${r['carpeta'] ?? ''}',
           'alias': '${r['alias'] ?? ''}',
           'server_nombre': serverNombre,
+          'kaggle_slug': kaggleSlug,
+          'kaggle_espacio': kaggleEspacio,
         });
       }
       return out;

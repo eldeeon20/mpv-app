@@ -23,6 +23,9 @@ class ListaMoldes extends StatefulWidget {
 
   /// En un server P2P por molde: nombre/etiqueta del server (su id).
   final Map<String, String> serverInfo;
+
+  /// En Kaggle por molde (slug): respaldo en dataset/modelo.
+  final Map<String, String> kaggleInfo;
   final Set<String> telegramBotMoldes;
 
   /// Carpeta del índice por molde ('' = raíz). Sin esto, todo a raíz.
@@ -60,6 +63,7 @@ class ListaMoldes extends StatefulWidget {
     this.conBorrar = true,
     this.hfInfo = const {},
     this.serverInfo = const {},
+    this.kaggleInfo = const {},
     this.telegramBotMoldes = const {},
     this.carpetas = const {},
     this.aliasPorMolde = const {},
@@ -375,6 +379,12 @@ class _ListaMoldesState extends State<ListaMoldes> {
               padding: EdgeInsets.only(left: 4),
               child: Icon(Icons.dns_rounded,
                   size: 15, color: Colors.orangeAccent),
+            ),
+          if (widget.kaggleInfo.containsKey(m.nombre))
+            const Padding(
+              padding: EdgeInsets.only(left: 4),
+              child: Icon(Icons.cloud_upload_rounded,
+                  size: 15, color: Color(0xFF20BEFF)),
             ),
           if (widget.telegramBotMoldes.contains(m.nombre))
             const Padding(

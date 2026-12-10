@@ -373,6 +373,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   /// + en HF por molde (repo+versión: lo que ya está subido).
   final Map<String, ({String repo, int version})> _hfInfo = {};
   final Map<String, String> _serverInfoPorMolde = {};
+  final Map<String, String> _kaggleInfoPorMolde = {};
   final Set<String> _telegramBotMoldes = {};
   final Map<String, Map<String, Object?>> _entradas = {};
   final Map<String, String> _carpetaPorMolde = {};
@@ -877,6 +878,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
       onBorrar: _borrarMolde,
       hfInfo: _hfInfo,
       serverInfo: _serverInfoPorMolde,
+      kaggleInfo: _kaggleInfoPorMolde,
       telegramBotMoldes: _telegramBotMoldes,
       // Grid/lista no borran: eso es de la pestaña Moldes.
       conBorrar: false,
@@ -1319,6 +1321,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
           onBorrar: _borrarMolde,
           hfInfo: _hfInfo,
       serverInfo: _serverInfoPorMolde,
+      kaggleInfo: _kaggleInfoPorMolde,
           telegramBotMoldes: _telegramBotMoldes,
           carpetas: _carpetaPorMolde,
           aliasPorMolde: _aliasPorMolde,
