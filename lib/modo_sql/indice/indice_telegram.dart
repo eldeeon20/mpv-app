@@ -170,7 +170,6 @@ class IndiceTelegram {
   }
 
   static Future<({String apiId, String apiHash, String databaseKey})>
-
       credencialesTelegram(String pass) async {
     final caja = await Indice._caja(pass);
     try {

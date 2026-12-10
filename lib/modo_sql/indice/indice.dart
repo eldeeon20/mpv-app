@@ -685,7 +685,9 @@ class Indice {
     required String apiId,
     required String apiHash,
   }) => IndiceTelegram.guardarCredencialesTelegram(pass: pass, apiId: apiId, apiHash: apiHash);
-      credencialesTelegram(String pass) => IndiceTelegram.credencialesTelegram(pass);
+  static Future<({String apiId, String apiHash, String databaseKey})>
+      credencialesTelegram(String pass) =>
+          IndiceTelegram.credencialesTelegram(pass);
 
   // --- dominio kaggle (indice_kaggle.dart): wrappers ---
   /// Token de API de Kaggle (username + key), guardado en index.db cifrado.
@@ -703,6 +705,9 @@ class Indice {
     required String slug,
     String espacio = 'dataset',
   }) => IndiceKaggle.guardarKaggleSubido(pass: pass, molde: molde, slug: slug, espacio: espacio);
+  static Future<Map<String, ({String slug, String espacio})>> kaggleSubidos(
+          String pass) =>
+      IndiceKaggle.kaggleSubidos(pass);
 
   // --- dominio servidor (indice_servidor.dart): wrappers ---
   /// Guarda (o pisa) el respaldo de un molde en un server P2P.

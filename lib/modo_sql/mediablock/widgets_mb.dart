@@ -598,7 +598,7 @@ class MbTabCuadricula extends StatelessWidget {
       previaUnoDe: host._previaUnoDe,
       esVideo: (f) => PreviewMolde.esVideo(f.formato),
       dirs: hijos.subdirs,
-      onEntrarDir: (d) => host._entrarDir([..._rutaExp, d]),
+      onEntrarDir: (d) => host._entrarDir([...host._rutaExp, d]),
       encabezado: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
