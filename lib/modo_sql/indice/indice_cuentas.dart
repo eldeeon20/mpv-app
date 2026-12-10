@@ -52,6 +52,38 @@ class IndiceCuentas {
           ['cloud_accounts_v1'],
         );
       }
+      // v2: cuentas HF que viven solo como destinos (repo+token por molde),
+      // nunca entraron a cloud_accounts y por eso no salían en Cuentas.
+      final migrated2 = caja.db.select(
+        'SELECT migration FROM config_migrations WHERE migration = ?;',
+        ['cloud_accounts_v2'],
+      );
+      if (migrated2.isEmpty) {
+        final dests = caja.db.select(
+          'SELECT account_id, repo, token FROM indice_destinos '
+          'WHERE provider = ? '
+          "AND COALESCE(repo, '') != '' AND COALESCE(token, '') != '';",
+          ['huggingface'],
+        );
+        for (final row in dests) {
+          final repo = '${row['repo']}';
+          final token = '${row['token']}';
+          final aidRaw = '${row['account_id'] ?? ''}';
+          final id = aidRaw.isNotEmpty
+              ? aidRaw
+              : 'hf_legacy_${base64Url.encode(utf8.encode(repo))}';
+          caja.db.execute(
+            'INSERT OR IGNORE INTO cloud_accounts'
+            '(account_id, provider, name, destination, secret) '
+            'VALUES (?, ?, ?, ?, ?);',
+            [id, 'huggingface', repo, repo, token],
+          );
+        }
+        caja.db.execute(
+          'INSERT INTO config_migrations(migration) VALUES (?);',
+          ['cloud_accounts_v2'],
+        );
+      }
       return [
         for (final row in caja.db.select(
           'SELECT account_id, provider, name, destination, secret '
