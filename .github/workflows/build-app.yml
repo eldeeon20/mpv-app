@@ -49,6 +49,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # flutter-action corre setup.sh con bash y necesita `unzip` en el
+      # PATH; en runners Windows recientes no viene por defecto.
+      - name: Unzip para flutter-action (Windows)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $gitUsr = "C:\Program Files\Git\usr\bin"
+          if (Test-Path "$gitUsr\unzip.exe") {
+            echo "$gitUsr" >> $env:GITHUB_PATH
+          }
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
