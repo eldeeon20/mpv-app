@@ -134,6 +134,12 @@ class Indice {
     if (!p2pCols.containsKey('npub')) {
       db.execute('ALTER TABLE p2p_servers ADD COLUMN npub TEXT;');
     }
+    // Respaldos en servers P2P (tabla aparte, como kaggle_subidos):
+    // una fila por molde + nombre de server.
+    db.execute('CREATE TABLE IF NOT EXISTS p2p_destinos('
+        'nombre TEXT NOT NULL, server TEXT NOT NULL, '
+        'mld_size INTEGER, sql_size INTEGER, updated_at INTEGER, '
+        'PRIMARY KEY(nombre, server));');
     final kaggleCols = {
       for (final row in db.select('PRAGMA table_info(kaggle_subidos);'))
         '${row['name']}': true,
@@ -516,13 +522,13 @@ class Indice {
         var serverNombre = '';
         try {
           final destSrv = caja.db.select(
-            'SELECT account_id FROM indice_destinos '
-            'WHERE nombre = ? AND provider = ? '
+            'SELECT server FROM p2p_destinos '
+            'WHERE nombre = ? '
             'ORDER BY updated_at DESC LIMIT 1;',
-            [nombre, 'p2p_server'],
+            [nombre],
           );
           if (destSrv.isNotEmpty) {
-            serverNombre = '${destSrv.first['account_id'] ?? ''}';
+            serverNombre = '${destSrv.first['server'] ?? ''}';
           }
         } catch (_) {}
         out.add({
@@ -800,34 +806,6 @@ class Indice {
           );
           p = (mx.first['p'] as int?) ?? 0;
         }
-      }
-      if (provider == 'p2p_server') {
-        // Server P2P: sin columna repo (ni vacía): el nombre del server
-        // vive solo en account_id (parte de la PK de la fila).
-        caja.db.execute(
-          'INSERT OR REPLACE INTO indice_destinos'
-          '(nombre, provider, account_id, prioridad, token, chat_id, '
-          'manifest_file_id, manifest_message_id, mld_size, sql_file_id, '
-          'sql_message_id, sql_size, updated_at, message_thread_id) '
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
-          [
-            nombre,
-            provider,
-            accountId,
-            p,
-            token,
-            chatId,
-            manifestFileId,
-            manifestMessageId,
-            mldSize,
-            sqlFileId,
-            sqlMessageId,
-            sqlSize,
-            DateTime.now().millisecondsSinceEpoch,
-            messageThreadId,
-          ],
-        );
-        return;
       }
       caja.db.execute(
         'INSERT OR REPLACE INTO indice_destinos'
@@ -1248,6 +1226,60 @@ class Indice {
         username: '${viejo.first['username'] ?? ''}',
         key: '${viejo.first['key'] ?? ''}',
       );
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  /// Guarda (o pisa) el respaldo de un molde en un server P2P.
+  static Future<void> guardarDestinoServer({
+    required String pass,
+    required String nombre,
+    required String server,
+    int mldSize = 0,
+    int sqlSize = 0,
+  }) async {
+    final caja = await _caja(pass);
+    try {
+      caja.db.execute(
+        'INSERT OR REPLACE INTO p2p_destinos'
+        '(nombre, server, mld_size, sql_size, updated_at) '
+        'VALUES (?, ?, ?, ?, ?);',
+        [
+          nombre,
+          server,
+          mldSize,
+          sqlSize,
+          DateTime.now().millisecondsSinceEpoch,
+        ],
+      );
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  /// Servers que tienen respaldo de un molde (más reciente primero).
+  static Future<List<Map<String, Object?>>> destinosServer({
+    required String pass,
+    required String nombre,
+  }) async {
+    final caja = await _caja(pass);
+    try {
+      return [
+        for (final r in caja.db.select(
+          'SELECT nombre, server, mld_size, sql_size, updated_at '
+          'FROM p2p_destinos WHERE nombre = ? '
+          'ORDER BY updated_at DESC;',
+          [nombre],
+        ))
+          {
+            'nombre': '${r['nombre'] ?? ''}',
+            'server': '${r['server'] ?? ''}',
+            'mld_size': (r['mld_size'] as int?) ?? 0,
+            'sql_size': (r['sql_size'] as int?) ?? 0,
+            'updated_at': (r['updated_at'] as int?) ?? 0,
+          },
+      ];
     } finally {
       caja.cerrar();
     }

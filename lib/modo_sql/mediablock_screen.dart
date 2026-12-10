@@ -903,10 +903,8 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   Future<List<Map<String, Object?>>> _destinosServerDe(String nombre) {
     if (_srvCacheNombre != nombre) {
       _srvCacheNombre = nombre;
-      _srvCacheFut = Indice.destinosMolde(
-          pass: _indiceCtrl.text,
-          nombre: nombre,
-          provider: 'p2p_server');
+      _srvCacheFut = Indice.destinosServer(
+          pass: _indiceCtrl.text, nombre: nombre);
     }
     return _srvCacheFut!;
   }
@@ -947,7 +945,7 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
             builder: (context, snapSrv) {
               final ds = snapSrv.data;
               if (ds == null || ds.isEmpty) return const SizedBox.shrink();
-              final repoSrv = '${ds.first['account_id'] ?? ''}';
+              final repoSrv = '${ds.first['server'] ?? ''}';
               return Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: FilledButton.tonalIcon(

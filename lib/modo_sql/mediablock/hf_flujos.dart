@@ -1059,15 +1059,10 @@ extension HfFlujosExt on _MediaBlockScreenState {
             '(${sqlSize ~/ 1024} KB)…');
         await p2p.subirArchivo('$hashSql.db', sql);
       }
-      await Indice.guardarDestino(
+      await Indice.guardarDestinoServer(
         pass: pass,
         nombre: nombre,
-        provider: 'p2p_server',
-        // El server se define por su nombre/etiqueta, no por su hash:
-        // account_id = nombre del server (cada server, su fila).
-        accountId: p2p.nombreServidor.isEmpty
-            ? 'server'
-            : p2p.nombreServidor,
+        server: p2p.nombreServidor.isEmpty ? 'server' : p2p.nombreServidor,
         mldSize: await mld.length(),
         sqlSize: sqlSize,
       );
@@ -1083,8 +1078,8 @@ extension HfFlujosExt on _MediaBlockScreenState {
     final p2p = MediaBlockP2P.instancia;
     try {
       final pass = await _passIndice();
-      final destinos = await Indice.destinosMolde(
-          pass: pass, nombre: nombre, provider: 'p2p_server');
+      final destinos =
+          await Indice.destinosServer(pass: pass, nombre: nombre);
       if (destinos.isEmpty) {
         _add('✗ "$nombre": ningún server lo tiene registrado');
         return;
@@ -1092,7 +1087,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
       Map<String, dynamic>? elegido;
       ConexionP2P? conexion;
       for (final d in destinos) {
-        final repoSrv = '${d['account_id'] ?? ''}';
+        final repoSrv = '${d['server'] ?? ''}';
         for (final c in p2p.conexiones.values) {
           if (repoSrv.isNotEmpty && c.nombre == repoSrv && c.autenticado) {
             elegido = d;
@@ -1103,7 +1098,7 @@ extension HfFlujosExt on _MediaBlockScreenState {
         if (conexion != null) break;
       }
       elegido ??= destinos.first;
-      final repoSrv = '${elegido['account_id'] ?? ''}';
+      final repoSrv = '${elegido['server'] ?? ''}';
       if (conexion == null) {
         _add('· "$nombre" solo lo tiene el server "$repoSrv": '
             'ponelo en línea');
