@@ -4,6 +4,31 @@ part of '../servidor_p2p_screen.dart';
 /// _vista* / build del State). Reciben el State como [host] y
 /// reutilizan su estado/logica sin cambiarla.
 
+/// Tamaño legible en rangos binarios: B / KB / MB / GB / TB.
+String _tamanoLegible(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  const unidades = ['KB', 'MB', 'GB', 'TB'];
+  var valor = bytes / 1024;
+  var i = 0;
+  while (valor >= 1024 && i < unidades.length - 1) {
+    valor /= 1024;
+    i++;
+  }
+  return '${valor.toStringAsFixed(valor >= 100 ? 0 : 1)} ${unidades[i]}';
+}
+
+String _dos(int n) => n.toString().padLeft(2, '0');
+
+/// Fecha y hora local de subida (epoch en segundos).
+String _fechaLegible(int segundos) {
+  final d = DateTime.fromMillisecondsSinceEpoch(segundos * 1000);
+  return '${_dos(d.day)}/${_dos(d.month)}/${d.year} '
+      '${_dos(d.hour)}:${_dos(d.minute)}';
+}
+
+String _fechaCorta(DateTime d) =>
+    '${_dos(d.day)}/${_dos(d.month)}/${d.year}';
+
 class SrvPublica extends StatelessWidget {
   final _ServidorP2PScreenState host;
   final String nombre;
@@ -121,6 +146,25 @@ class SrvVistaDetalle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    void aplicar() {
+      if (host._autenticado) host._listar(manual: true);
+    }
+
+    void setTipo(String tipo) {
+      host.mbSetState(() => host._filtroTipo = tipo);
+      aplicar();
+    }
+
+    void setOrden(String orden) {
+      host.mbSetState(() => host._ordenLista = orden);
+      aplicar();
+    }
+
+    void alternarDir() {
+      host.mbSetState(() => host._ordenDesc = !host._ordenDesc);
+      aplicar();
+    }
+
     return ListView(padding: const EdgeInsets.all(14), children: [
       Row(children: [
         Icon(host._conectado ? Icons.dns_rounded : Icons.hourglass_top_rounded,
@@ -164,15 +208,126 @@ class SrvVistaDetalle extends StatelessWidget {
             style: TextStyle(fontSize: 11, color: Paleta.suave(context))),
       ]),
       const SizedBox(height: 8),
+      // Filtros: viajan al server en la op `list` (tipo, tamaño, fecha).
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        ChoiceChip(
+          avatar: const Icon(Icons.all_inbox_rounded, size: 16),
+          label: const Text('Todo'),
+          selected: host._filtroTipo == 'todo',
+          onSelected: (_) => setTipo('todo'),
+        ),
+        ChoiceChip(
+          avatar: const Icon(Icons.inventory_2_outlined, size: 16),
+          label: const Text('Moldes'),
+          selected: host._filtroTipo == 'mld',
+          onSelected: (_) => setTipo('mld'),
+        ),
+        ChoiceChip(
+          avatar: const Icon(Icons.storage_rounded, size: 16),
+          label: const Text('SQL'),
+          selected: host._filtroTipo == 'db',
+          onSelected: (_) => setTipo('db'),
+        ),
+      ]),
+      const SizedBox(height: 6),
+      Row(children: [
+        const Text('Ordenar:', style: TextStyle(fontSize: 12)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: DropdownButton<String>(
+            value: host._ordenLista,
+            isExpanded: true,
+            isDense: true,
+            items: const [
+              DropdownMenuItem(value: 'fecha', child: Text('Fecha')),
+              DropdownMenuItem(value: 'tamano', child: Text('Tamaño')),
+              DropdownMenuItem(value: 'nombre', child: Text('Nombre')),
+            ],
+            onChanged: (v) {
+              if (v != null) setOrden(v);
+            },
+          ),
+        ),
+        IconButton(
+          tooltip: host._ordenDesc ? 'Descendente' : 'Ascendente',
+          icon: Icon(
+              host._ordenDesc ? Icons.south_rounded : Icons.north_rounded),
+          onPressed: alternarDir,
+        ),
+      ]),
+      Row(children: [
+        Expanded(
+          child: TextField(
+            controller: host._minMbCtrl,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+                labelText: 'Mín MB',
+                isDense: true,
+                border: OutlineInputBorder()),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: TextField(
+            controller: host._maxMbCtrl,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+                labelText: 'Máx MB',
+                isDense: true,
+                border: OutlineInputBorder()),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Aplicar rango de tamaño',
+          icon: const Icon(Icons.filter_alt_rounded),
+          onPressed: host._autenticado ? () => host._listar(manual: true) : null,
+        ),
+      ]),
+      Row(children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            icon: const Icon(Icons.date_range_rounded, size: 16),
+            label: Text(host._rangoFechas == null
+                ? 'Rango de fechas'
+                : '${_fechaCorta(host._rangoFechas!.start)} - '
+                    '${_fechaCorta(host._rangoFechas!.end)}'),
+            onPressed: () async {
+              final r = await showDateRangePicker(
+                context: context,
+                firstDate: DateTime(2020),
+                lastDate: DateTime.now().add(const Duration(days: 1)),
+              );
+              if (r == null) return;
+              if (!host.mbMounted) return;
+              host.mbSetState(() => host._rangoFechas = r);
+              aplicar();
+            },
+          ),
+        ),
+        if (host._rangoFechas != null)
+          IconButton(
+            tooltip: 'Quitar fechas',
+            icon: const Icon(Icons.close_rounded),
+            onPressed: () {
+              host.mbSetState(() => host._rangoFechas = null);
+              aplicar();
+            },
+          ),
+      ]),
+      const SizedBox(height: 8),
       for (final f in host._archivos)
         Card(
           margin: const EdgeInsets.symmetric(vertical: 3),
           child: ListTile(
             dense: true,
-            leading: const Icon(Icons.inventory_2_outlined),
+            leading: Icon('${f['name']}'.toLowerCase().endsWith('.mld')
+                ? Icons.inventory_2_outlined
+                : Icons.storage_rounded),
             title: Text('${f['name']}',
                 maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text('${((f['size'] as num?) ?? 0) ~/ 1024} KB',
+            subtitle: Text(
+                '${_tamanoLegible(((f['size'] as num?) ?? 0).toInt())}'
+                '${f['mtime'] == null ? '' : ' · ${_fechaLegible((f['mtime'] as num).toInt())}'}',
                 style: const TextStyle(fontSize: 10)),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               IconButton(

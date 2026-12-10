@@ -61,6 +61,13 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
   bool _ocupado = false;
   List<Map<String, dynamic>> _archivos = [];
   DateTime? _ultimaLista;
+  /// Filtros y orden del listado del server (viajan en la op `list`).
+  String _filtroTipo = 'todo';
+  String _ordenLista = 'fecha';
+  bool _ordenDesc = true;
+  final _minMbCtrl = TextEditingController();
+  final _maxMbCtrl = TextEditingController();
+  DateTimeRange? _rangoFechas;
 
   @override
   void initState() {
@@ -188,6 +195,8 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
     _pinCtrl.dispose();
     _accesoCtrl.dispose();
     _nombreCtrl.dispose();
+    _minMbCtrl.dispose();
+    _maxMbCtrl.dispose();
     super.dispose();
   }
 
@@ -972,7 +981,23 @@ class _ServidorP2PScreenState extends State<ServidorP2PScreen> {
       return;
     }
     _ultimaLista = ahora;
-    _p2p.enviar({'op': 'list'});
+    final minMb = int.tryParse(_minMbCtrl.text.trim());
+    final maxMb = int.tryParse(_maxMbCtrl.text.trim());
+    final desde = _rangoFechas?.start;
+    final hasta = _rangoFechas?.end;
+    _p2p.enviar({
+      'op': 'list',
+      'tipo': _filtroTipo,
+      'orden': _ordenLista,
+      'dir': _ordenDesc ? 'desc' : 'asc',
+      if (minMb != null) 'min_size': minMb * 1024 * 1024,
+      if (maxMb != null) 'max_size': maxMb * 1024 * 1024,
+      if (desde != null) 'desde': desde.millisecondsSinceEpoch ~/ 1000,
+      if (hasta != null)
+        'hasta':
+            hasta.add(const Duration(days: 1)).millisecondsSinceEpoch ~/ 1000 -
+                1,
+    });
   }
 
   void _borrar(String nombre) {

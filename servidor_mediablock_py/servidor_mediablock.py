@@ -13,7 +13,11 @@ Protocolo del WebSocket (texto = JSON; binario = datos de la operación
 activa):
 
     {"op":"auth","pin":"4821"}          -> {"ok":true} | cierra
-    {"op":"list"}                      -> {"op":"list","files":[{name,size,mtime}]}
+    {"op":"list"}                      -> {"op":"list","files":[{name,size,mtime,iso}]}
+    {"op":"list","tipo":"mld|db|todo",  -> idem, filtrado y ordenado en el server
+     "min_size":N,"max_size":N,           (min/max en bytes, inclusive)
+     "desde":epoch,"hasta":epoch,         (fecha de subida, epoch segundos)
+     "orden":"nombre|tamano|fecha","dir":"asc|desc"}
     {"op":"stat","name":"abc.mld"}      -> {"ok":true,"size":N}
     {"op":"put","name":"abc.mld","size":N}  -> {"op":"put_ready"}
           luego N bytes binarios; el server responde {"op":"put_ok"} al final
@@ -28,6 +32,7 @@ import hashlib
 import hmac
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 
 import aiohttp
@@ -47,6 +52,14 @@ MAX_CONEXIONES = 10
 def _igual(a: str, b: str) -> bool:
     """Comparación en tiempo constante (no filtra por prefijo)."""
     return hmac.compare_digest(a.encode(), b.encode())
+
+
+def _int_o_none(valor) -> int | None:
+    """Convierte un parámetro opcional del protocolo; basura = sin filtro."""
+    try:
+        return int(valor) if valor is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def cargar_llave_servidor(carpeta: Path,
@@ -112,18 +125,54 @@ class Almacen:
             raise ValueError(f"nombre inválido: {nombre!r}")
         return self.carpeta / nombre
 
-    def listar(self):
-        return [
-            {
+    def listar(self, tipo: str = "todo", min_size: int | None = None,
+               max_size: int | None = None, desde: int | None = None,
+               hasta: int | None = None, orden: str = "nombre",
+               sentido: str = "asc"):
+        """Lista blobs con filtros y orden, sin leer su contenido.
+
+        tipo: todo | mld | db (sql). min/max: bytes inclusive.
+        desde/hasta: epoch segundos inclusive. El mtime es la fecha de
+        subida: el archivo aparece recién al completarse la escritura.
+        """
+        tipo = (tipo or "todo").lower()
+        if tipo == "sql":
+            tipo = "db"
+        filas = []
+        for p in self.carpeta.iterdir():
+            if not p.is_file():
+                continue
+            if not NOMBRE_VALIDO.match(p.name) or p.name == NOMBRE_RESERVADO:
+                continue
+            sufijo = p.suffix.lower()
+            if tipo == "mld" and sufijo != ".mld":
+                continue
+            if tipo == "db" and sufijo != ".db":
+                continue
+            st = p.stat()
+            if min_size is not None and st.st_size < min_size:
+                continue
+            if max_size is not None and st.st_size > max_size:
+                continue
+            if desde is not None and st.st_mtime < desde:
+                continue
+            if hasta is not None and st.st_mtime > hasta:
+                continue
+            filas.append({
                 "name": p.name,
-                "size": p.stat().st_size,
-                "mtime": int(p.stat().st_mtime),
-            }
-            for p in sorted(self.carpeta.iterdir())
-            if p.is_file()
-            and NOMBRE_VALIDO.match(p.name)
-            and p.name != NOMBRE_RESERVADO
-        ]
+                "size": st.st_size,
+                "mtime": int(st.st_mtime),
+                "iso": datetime.fromtimestamp(
+                    st.st_mtime).isoformat(timespec="seconds"),
+            })
+        claves = {
+            "nombre": lambda f: f["name"].lower(),
+            "tamano": lambda f: f["size"],
+            "fecha": lambda f: f["mtime"],
+        }
+        filas.sort(key=claves.get(orden, claves["nombre"]),
+                   reverse=(sentido == "desc"))
+        return filas
 
     def tamano(self, nombre: str) -> int:
         return self._ruta(nombre).stat().st_size
@@ -278,8 +327,18 @@ class Sesion:
         if op == "list":
             # Sin "ok": si llevara ok, la app lo tomaba como auth-ok y
             # pedía otra lista en loop.
-            await self.enviar_json(
-                {"op": "list", "files": self.almacen.listar()})
+            await self.enviar_json({
+                "op": "list",
+                "files": self.almacen.listar(
+                    tipo=str(cmd.get("tipo", "todo")),
+                    min_size=_int_o_none(cmd.get("min_size")),
+                    max_size=_int_o_none(cmd.get("max_size")),
+                    desde=_int_o_none(cmd.get("desde")),
+                    hasta=_int_o_none(cmd.get("hasta")),
+                    orden=str(cmd.get("orden", "nombre")),
+                    sentido=str(cmd.get("dir", "asc")),
+                ),
+            })
         elif op == "stat":
             await self.enviar_json(
                 {"ok": True, "size": self.almacen.tamano(cmd["name"])})
