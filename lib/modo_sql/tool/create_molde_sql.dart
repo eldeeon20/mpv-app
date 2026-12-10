@@ -60,6 +60,13 @@ class CreateMoldeSql {
   static final Map<String, List<Map<String, Object?>>> _memoManifiestos = {};
   static final Map<String, String> _passMoldesSesion = {};
 
+  /// Cajas de moldes abiertas en sesion (LRU, max 3): reabrir el
+  /// mismo molde reutiliza el handle en vez de abrir el archivo y
+  /// re-chequear el esquema. `cerrar()` sobre una cacheada no
+  /// dispone (`retener`); la eviccion y `olvidarMolde` si cierran.
+  static final Map<String, ({String claveSql, CajaSql caja})> _cacheCajas = {};
+  static const _maxCajasMolde = 3;
+
   /// Tope de los memos por molde (los abiertos a la vez son pocos).
   static const _maxMemo = 20;
 
@@ -126,6 +133,8 @@ class CreateMoldeSql {
     _memoClavesMaestrasV3.removeWhere((k, _) => k.contains('\x00$molde\x00'));
     _memoManifiestos.removeWhere((k, _) => k.contains('\x00$molde\x00'));
     _passMoldesSesion.remove(molde);
+    final cajaCache = _cacheCajas.remove(molde);
+    cajaCache?.caja.cerrarReal();
   }
 
   /// Clave de archivo memoizada según el KDF versionado del molde.
@@ -271,6 +280,14 @@ class CreateMoldeSql {
     if (claveSql.isEmpty) {
       throw ArgumentError('mediablock: la clave no puede vacía');
     }
+    if (molde != null) {
+      final ent = _cacheCajas.remove(molde);
+      if (ent != null && ent.claveSql == claveSql && ent.caja.abierta) {
+        _cacheCajas[molde] = ent; // al final: es la mas reciente
+        return ent.caja;
+      }
+      ent?.caja.cerrarReal();
+    }
     final db = molde == null
         ? baseDatos
         : 'm_${molde.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}';
@@ -278,71 +295,92 @@ class CreateMoldeSql {
     // La SQL va cifrada entera (sqlite3mc ChaCha20) con su propia
     // clave; adentro nombres+tags van en bruto (sin cifrado manual).
     await caja.abrir(db, carpeta: await dirSql(), clave: claveSql);
-    caja.crearTabla(MediaBase.tablaMoldes, {
-      'nombre': 'TEXT UNIQUE',
-      'ruta': 'TEXT',
-      'semilla': 'TEXT',
-      'fecha': 'INTEGER',
-      'total': 'INTEGER',
-      'sal': 'TEXT',
-      'cifrado': 'TEXT',
-      // Gemelo en HF (ruta `hf://repo/molde.mld`): la ruta local
-      // queda, esto dice dónde está subido. Vacío = no subido.
-      'hf': 'TEXT',
-    });
-    if (!caja.campos(MediaBase.tablaMoldes).contains('sal')) {
-      caja.agregarCampo(MediaBase.tablaMoldes, 'sal', 'TEXT');
+    // Esquema una vez por archivo (user_version en la propia
+    // DB): las reaperturas no repiten crearTabla/campos.
+    var esquemaListo = false;
+    try {
+      final v = caja.db.select('PRAGMA user_version;');
+      esquemaListo =
+          v.isNotEmpty && ((v.first['user_version'] as int?) ?? 0) >= 1;
+    } catch (_) {}
+    if (!esquemaListo) {
+      caja.crearTabla(MediaBase.tablaMoldes, {
+        'nombre': 'TEXT UNIQUE',
+        'ruta': 'TEXT',
+        'semilla': 'TEXT',
+        'fecha': 'INTEGER',
+        'total': 'INTEGER',
+        'sal': 'TEXT',
+        'cifrado': 'TEXT',
+        // Gemelo en HF (ruta `hf://repo/molde.mld`): la ruta local
+        // queda, esto dice dónde está subido. Vacío = no subido.
+        'hf': 'TEXT',
+      });
+      if (!caja.campos(MediaBase.tablaMoldes).contains('sal')) {
+        caja.agregarCampo(MediaBase.tablaMoldes, 'sal', 'TEXT');
+      }
+      if (!caja.campos(MediaBase.tablaMoldes).contains('cifrado')) {
+        caja.agregarCampo(MediaBase.tablaMoldes, 'cifrado', 'TEXT');
+      }
+      if (!caja.campos(MediaBase.tablaMoldes).contains('hf')) {
+        caja.agregarCampo(MediaBase.tablaMoldes, 'hf', 'TEXT');
+      }
+      caja.crearTabla(MediaBase.tablaArchivos, {
+        'molde': 'TEXT',
+        'nombre': 'TEXT',
+        'formato': 'TEXT',
+        'tamano': 'INTEGER',
+        'inicio': 'INTEGER',
+        'fin': 'INTEGER',
+        'fecha': 'INTEGER',
+        'tag1': 'TEXT',
+        'tag2': 'TEXT',
+        'tag3': 'TEXT',
+        'tag4': 'TEXT',
+        'tag5': 'TEXT',
+        'tag6': 'TEXT',
+        'tag7': 'TEXT',
+        'tag8': 'TEXT',
+        'trozo': 'INTEGER',
+      });
+      if (!caja.campos(MediaBase.tablaArchivos).contains('trozo')) {
+        caja.agregarCampo(MediaBase.tablaArchivos, 'trozo', 'INTEGER');
+      }
+      // La SQL va cifrada entera (sqlite3mc); adentro nombres+tags
+      // van en bruto. `*_c` solo se lee (moldes viejos), no se escribe.
+      if (!caja.campos(MediaBase.tablaArchivos).contains('nombre_c')) {
+        caja.agregarCampo(MediaBase.tablaArchivos, 'nombre_c', 'TEXT');
+      }
+      if (!caja.campos(MediaBase.tablaArchivos).contains('tags_c')) {
+        caja.agregarCampo(MediaBase.tablaArchivos, 'tags_c', 'TEXT');
+      }
+      caja.crearTabla('papelera', {
+        'molde': 'TEXT',
+        'nombre': 'TEXT',
+        'fila': 'TEXT',
+        'borrado': 'INTEGER',
+      });
+      caja.crearIndice(MediaBase.tablaArchivos, 'molde');
+      caja.crearTabla('etiquetas_archivo', {
+        'id': 'INTEGER',
+        'tag': 'TEXT',
+      });
+      caja.db.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_etiquetas_archivo_id_tag '
+        'ON etiquetas_archivo (id, tag);',
+      );
+      try {
+        caja.db.execute('PRAGMA user_version = 1;');
+      } catch (_) {}
     }
-    if (!caja.campos(MediaBase.tablaMoldes).contains('cifrado')) {
-      caja.agregarCampo(MediaBase.tablaMoldes, 'cifrado', 'TEXT');
+    if (molde != null) {
+      caja.retener = true;
+      _cacheCajas[molde] = (claveSql: claveSql, caja: caja);
+      while (_cacheCajas.length > _maxCajasMolde) {
+        final vieja = _cacheCajas.remove(_cacheCajas.keys.first);
+        vieja?.caja.cerrarReal();
+      }
     }
-    if (!caja.campos(MediaBase.tablaMoldes).contains('hf')) {
-      caja.agregarCampo(MediaBase.tablaMoldes, 'hf', 'TEXT');
-    }
-    caja.crearTabla(MediaBase.tablaArchivos, {
-      'molde': 'TEXT',
-      'nombre': 'TEXT',
-      'formato': 'TEXT',
-      'tamano': 'INTEGER',
-      'inicio': 'INTEGER',
-      'fin': 'INTEGER',
-      'fecha': 'INTEGER',
-      'tag1': 'TEXT',
-      'tag2': 'TEXT',
-      'tag3': 'TEXT',
-      'tag4': 'TEXT',
-      'tag5': 'TEXT',
-      'tag6': 'TEXT',
-      'tag7': 'TEXT',
-      'tag8': 'TEXT',
-      'trozo': 'INTEGER',
-    });
-    if (!caja.campos(MediaBase.tablaArchivos).contains('trozo')) {
-      caja.agregarCampo(MediaBase.tablaArchivos, 'trozo', 'INTEGER');
-    }
-    // La SQL va cifrada entera (sqlite3mc); adentro nombres+tags
-    // van en bruto. `*_c` solo se lee (moldes viejos), no se escribe.
-    if (!caja.campos(MediaBase.tablaArchivos).contains('nombre_c')) {
-      caja.agregarCampo(MediaBase.tablaArchivos, 'nombre_c', 'TEXT');
-    }
-    if (!caja.campos(MediaBase.tablaArchivos).contains('tags_c')) {
-      caja.agregarCampo(MediaBase.tablaArchivos, 'tags_c', 'TEXT');
-    }
-    caja.crearTabla('papelera', {
-      'molde': 'TEXT',
-      'nombre': 'TEXT',
-      'fila': 'TEXT',
-      'borrado': 'INTEGER',
-    });
-    caja.crearIndice(MediaBase.tablaArchivos, 'molde');
-    caja.crearTabla('etiquetas_archivo', {
-      'id': 'INTEGER',
-      'tag': 'TEXT',
-    });
-    caja.db.execute(
-      'CREATE UNIQUE INDEX IF NOT EXISTS idx_etiquetas_archivo_id_tag '
-      'ON etiquetas_archivo (id, tag);',
-    );
     return caja;
   }
 

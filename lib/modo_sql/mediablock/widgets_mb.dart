@@ -830,6 +830,7 @@ class MbMoldesLista extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       children: [
         const MbEntradaMisServidores(),
+        MbBusquedaGlobalTags(host),
         campoTexto(host._filtroMoldesCtrl, 'buscar molde o carpeta…',
             onChanged: (_) {
           if (host.mbMounted) host.mbSetState(() {});

@@ -119,7 +119,18 @@ class CajaSql {
     }
   }
 
+  /// Si está activo, `cerrar()` no dispone: la caja queda abierta
+  /// para reutilizarla desde una caché (LRU de CreateMoldeSql).
+  /// La evicción de la caché usa `cerrarReal()`.
+  bool retener = false;
+
   void cerrar() {
+    if (retener) return;
+    cerrarReal();
+  }
+
+  /// Cierra de verdad aunque [retener] esté activo.
+  void cerrarReal() {
     try {
       _db?.dispose();
     } catch (_) {}

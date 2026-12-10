@@ -10,81 +10,7 @@ class IndiceMoldes {
       final rs = caja.db.select('SELECT * FROM indice ORDER BY nombre;');
       final out = <Map<String, Object?>>[];
       for (final r in rs) {
-        final nombre = '${r['nombre'] ?? ''}';
-        // Rutas resueltas: si el Indice.archivo ya no está donde decía el índice,
-        // se muestra la ruta real (el índice es solo una pista).
-        final sql = await Indice._resolverRuta('${r['sql'] ?? ''}', nombre, 'db');
-        final mld = await Indice._resolverRuta('${r['mld'] ?? ''}', nombre, 'mld');
-        // El destino con prioridad 0 manda para abrir/bajar de la nube.
-        var hfRepo = '${r['hf_repo'] ?? ''}';
-        var hfToken = '${r['hf_token'] ?? ''}';
-        try {
-          final dest = caja.db.select(
-            'SELECT repo, token FROM indice_destinos '
-            'WHERE nombre = ? AND provider = ? '
-            "AND COALESCE(repo, '') != '' "
-            'ORDER BY prioridad ASC, updated_at ASC LIMIT 1;',
-            [nombre, 'huggingface'],
-          );
-          if (dest.isNotEmpty) {
-            hfRepo = '${dest.first['repo'] ?? ''}';
-            hfToken = '${dest.first['token'] ?? ''}';
-          }
-        } catch (_) {}
-        // Server P2P: nombre/etiqueta del server con el respaldo más
-        // reciente (el id de la cuenta destino ES ese nombre).
-        var serverNombre = '';
-        try {
-          final destSrv = caja.db.select(
-            'SELECT server FROM p2p_destinos '
-            'WHERE nombre = ? '
-            'ORDER BY updated_at DESC LIMIT 1;',
-            [nombre],
-          );
-          if (destSrv.isNotEmpty) {
-            serverNombre = '${destSrv.first['server'] ?? ''}';
-          }
-        } catch (_) {}
-        var kaggleSlug = '';
-        var kaggleEspacio = '';
-        try {
-          final kg = caja.db.select(
-            'SELECT slug, espacio FROM kaggle_subidos '
-            'WHERE molde = ? LIMIT 1;',
-            [nombre],
-          );
-          if (kg.isNotEmpty) {
-            kaggleSlug = '${kg.first['slug'] ?? ''}';
-            kaggleEspacio = '${kg.first['espacio'] ?? ''}';
-          }
-        } catch (_) {}
-        out.add({
-          'nombre': nombre,
-          'db': sql,
-          'db_ruta': sql,
-          'pass': '${r['pass'] ?? ''}',
-          'pass_sql': '${r['pass_sql'] ?? ''}',
-          'mld_ruta': mld,
-          'n': (r['n'] as int?) ?? 0,
-          'total': (r['total'] as int?) ?? 0,
-          'fecha': (r['fecha'] as int?) ?? 0,
-          'sal': '${r['sal'] ?? ''}',
-          'cifrado': 'sql-chacha20',
-          // HF: dónde vive remoto (repo_id = dir/user), con qué
-          // token entrar y qué versión se subió por última vez.
-          // hash_*: con QUÉ nombre (hash256) vive cada Indice.archivo en HF.
-          // carpeta: anidado SOLO del índice ('' = raíz).
-          'hf_repo': '${r['hf_repo'] ?? ''}',
-          'hf_token': '${r['hf_token'] ?? ''}',
-          'version': (r['version'] as int?) ?? 0,
-          'hash_mld': '${r['hash_mld'] ?? ''}',
-          'hash_sql': '${r['hash_sql'] ?? ''}',
-          'carpeta': '${r['carpeta'] ?? ''}',
-          'alias': '${r['alias'] ?? ''}',
-          'server_nombre': serverNombre,
-          'kaggle_slug': kaggleSlug,
-          'kaggle_espacio': kaggleEspacio,
-        });
+        out.add(await _filaDe(caja, r));
       }
       return out;
     } finally {
@@ -92,16 +18,126 @@ class IndiceMoldes {
     }
   }
 
+
+  /// Nombres + pass_sql de todos los moldes, liviano (sin resolver
+  /// rutas ni destinos fila por fila): para recorridos que necesitan
+  /// la lista entera sin cargar el indice en mapas.
+  static Future<List<({String nombre, String passSql})>> resumenesBusqueda(
+      String pass) async {
+    final caja = await Indice._caja(pass);
+    try {
+      final rs = caja.db.select(
+        'SELECT nombre, pass_sql FROM indice ORDER BY nombre;',
+      );
+      return [
+        for (final r in rs)
+          (
+            nombre: '${r['nombre'] ?? ''}',
+            passSql: '${r['pass_sql'] ?? ''}',
+          ),
+      ];
+    } finally {
+      caja.cerrar();
+    }
+  }
+
+  /// Una fila del índice ya mapeada (misma vista que listarRaw).
+  static Future<Map<String, Object?>> _filaDe(CajaSql caja, Row r) async {
+    final nombre = '${r['nombre'] ?? ''}';
+    // Rutas resueltas: si el Indice.archivo ya no está donde decía el índice,
+    // se muestra la ruta real (el índice es solo una pista).
+    final sql = await Indice._resolverRuta('${r['sql'] ?? ''}', nombre, 'db');
+    final mld = await Indice._resolverRuta('${r['mld'] ?? ''}', nombre, 'mld');
+    // El destino con prioridad 0 manda para abrir/bajar de la nube.
+    var hfRepo = '${r['hf_repo'] ?? ''}';
+    var hfToken = '${r['hf_token'] ?? ''}';
+    try {
+      final dest = caja.db.select(
+        'SELECT repo, token FROM indice_destinos '
+        'WHERE nombre = ? AND provider = ? '
+        "AND COALESCE(repo, '') != '' "
+        'ORDER BY prioridad ASC, updated_at ASC LIMIT 1;',
+        [nombre, 'huggingface'],
+      );
+      if (dest.isNotEmpty) {
+        hfRepo = '${dest.first['repo'] ?? ''}';
+        hfToken = '${dest.first['token'] ?? ''}';
+      }
+    } catch (_) {}
+    // Server P2P: nombre/etiqueta del server con el respaldo más
+    // reciente (el id de la cuenta destino ES ese nombre).
+    var serverNombre = '';
+    try {
+      final destSrv = caja.db.select(
+        'SELECT server FROM p2p_destinos '
+        'WHERE nombre = ? '
+        'ORDER BY updated_at DESC LIMIT 1;',
+        [nombre],
+      );
+      if (destSrv.isNotEmpty) {
+        serverNombre = '${destSrv.first['server'] ?? ''}';
+      }
+    } catch (_) {}
+    var kaggleSlug = '';
+    var kaggleEspacio = '';
+    try {
+      final kg = caja.db.select(
+        'SELECT slug, espacio FROM kaggle_subidos '
+        'WHERE molde = ? LIMIT 1;',
+        [nombre],
+      );
+      if (kg.isNotEmpty) {
+        kaggleSlug = '${kg.first['slug'] ?? ''}';
+        kaggleEspacio = '${kg.first['espacio'] ?? ''}';
+      }
+    } catch (_) {}
+    return {
+      'nombre': nombre,
+      'db': sql,
+      'db_ruta': sql,
+      'pass': '${r['pass'] ?? ''}',
+      'pass_sql': '${r['pass_sql'] ?? ''}',
+      'mld_ruta': mld,
+      'n': (r['n'] as int?) ?? 0,
+      'total': (r['total'] as int?) ?? 0,
+      'fecha': (r['fecha'] as int?) ?? 0,
+      'sal': '${r['sal'] ?? ''}',
+      'cifrado': 'sql-chacha20',
+      // HF: dónde vive remoto (repo_id = dir/user), con qué
+      // token entrar y qué versión se subió por última vez.
+      // hash_*: con QUÉ nombre (hash256) vive cada Indice.archivo en HF.
+      // carpeta: anidado SOLO del índice ('' = raíz).
+      'hf_repo': '${r['hf_repo'] ?? ''}',
+      'hf_token': '${r['hf_token'] ?? ''}',
+      'version': (r['version'] as int?) ?? 0,
+      'hash_mld': '${r['hash_mld'] ?? ''}',
+      'hash_sql': '${r['hash_sql'] ?? ''}',
+      'carpeta': '${r['carpeta'] ?? ''}',
+      'alias': '${r['alias'] ?? ''}',
+      'server_nombre': serverNombre,
+      'kaggle_slug': kaggleSlug,
+      'kaggle_espacio': kaggleEspacio,
+    };
+  }
+
   /// Una entrada del índice (relación: qué sql + su pass + rutas).
   static Future<Map<String, Object?>?> entrada({
     required String pass,
     required String nombre,
   }) async {
-    final lista = await Indice.listarRaw(pass);
-    for (final m in lista) {
-      if ('${m['nombre']}' == nombre) return m;
+    // Una sola fila por nombre (antes: listarRaw = todo el indice
+    // fila por fila, con sus rutas resueltas y consultas extra).
+    final caja = await Indice._caja(pass);
+    try {
+      final rs = caja.db.select(
+        'SELECT * FROM indice WHERE nombre = ?;',
+        [nombre],
+      );
+      if (rs.isEmpty) return null;
+      return await _filaDe(caja, rs.first);
+    } finally {
+      caja.cerrar();
     }
-    return null;
   }
 
   /// Historial rápido (MoldeInfo listos para abrir).

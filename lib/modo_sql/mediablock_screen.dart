@@ -68,6 +68,7 @@ part 'mediablock/hf_config.dart';
 part 'mediablock/cuentas.dart';
 part 'mediablock/widgets_mb.dart';
 part 'mediablock/fuente_rango.dart';
+part 'mediablock/busqueda_global.dart';
 
 /// MediaBlock: crear molde desde una carpeta (recursiva, todo
 /// cifrado en UN solo .mld), abrirlo, listar archivos y pedir rangos.
@@ -109,6 +110,17 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
   /// Filas ya filtradas EN SQL (LIKE). null = sin filtro o fallback RAM.
   List<FichaArchivo>? _filasTag;
   final _tagFiltroCtrl = TextEditingController();
+
+  /// Busqueda global de tags: recorre las SQL de a 3 moldes por vez
+  /// y va mostrando hits a medida que aparecen (sin tags en el
+  /// indice). Ver mediablock/busqueda_global.dart.
+  final _busquedaGlobalCtrl = TextEditingController();
+  final _busquedaGlobalResultados = <({String molde, FichaArchivo fila})>[];
+  bool _busquedaGlobalCorriendo = false;
+  int _busquedaGlobalProcesados = 0;
+  int _busquedaGlobalTotal = 0;
+  int _busquedaGlobalId = 0;
+  Timer? _busquedaGlobalT;
 
   /// Minis en RAM (clase) + caché local cifrada de trozos (LRU 512KB).
   final _minis = MiniCache();
@@ -244,6 +256,8 @@ class _MediaBlockScreenState extends State<MediaBlockScreen>
     _tagsCtrl.dispose();
     _filtroMoldesCtrl.dispose();
     _adminScrollCtrl.dispose();
+    _busquedaGlobalT?.cancel();
+    _busquedaGlobalCtrl.dispose();
     _tagFiltroCtrl.dispose();
     _desdeCtrl.dispose();
     _hastaCtrl.dispose();

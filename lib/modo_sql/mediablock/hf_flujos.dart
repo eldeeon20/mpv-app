@@ -37,6 +37,7 @@ extension MbNubeExt on _MediaBlockScreenState {
           ? null
           : await Indice.cuentaNube(pass: pass, id: accountId);
       final chatId = '${manifiesto?['chat_id'] ?? ''}';
+      final kaggleInfo = (await Indice.kaggleSubidos(pass))[nombre];
 
       if (!mounted) return;
       final accion = await showDialog<String>(
@@ -75,6 +76,13 @@ extension MbNubeExt on _MediaBlockScreenState {
                       '${chatId.isEmpty ? '' : ' · chat $chatId'}\n'
                       'Archivos: ${hashMld.isEmpty ? '(hash no disponible)' : '$hashMld.mld (partes), $hashMld.hash.db, $hashMld.sql.db'}',
                     ),
+                  const SizedBox(height: 14),
+                  const Text('Kaggle',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  if (kaggleInfo == null)
+                    const Text('Sin respaldo Kaggle registrado.')
+                  else
+                    Text('${kaggleInfo.slug} (${kaggleInfo.espacio})'),
                   const SizedBox(height: 14),
                   const Text('Servidor de bloques',
                       style: TextStyle(fontWeight: FontWeight.bold)),

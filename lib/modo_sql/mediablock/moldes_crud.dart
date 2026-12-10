@@ -451,15 +451,23 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       // global está vacío: usar solo _clave daba "la clave no puede vacía".
       // La pass SQL SIEMPRE es la del molde (guardada en el índice).
       // El campo global solo sirve para escanear carpetas, nunca abre.
+      // Una sola apertura del indice para todo el resto de _abrir
+      // (entrada, telegram, kaggle, server): antes eran ~8.
+      final datosAbrir =
+          await Indice.datosParaAbrir(await _passIndice(), nombre)
+              .onError((_, __) => (
+                    entrada: null,
+                    manifiestoTelegram: null,
+                    cuentaTelegram: null,
+                    botTelegramLegacy: (token: '', chatId: ''),
+                    credencialesKaggle: (username: '', key: ''),
+                    kaggleSubidos:
+                        <String, ({String slug, String espacio})>{},
+                    destinosServer: <Map<String, Object?>>[],
+                  ));
       var claveSql = _passSqlPorMolde[nombre] ?? '';
       if (claveSql.isEmpty) {
-        try {
-          final ent = await Indice.entrada(
-            pass: await _passIndice(),
-            nombre: nombre,
-          );
-          claveSql = '${ent?['pass_sql'] ?? ''}';
-        } catch (_) {}
+        claveSql = '${datosAbrir.entrada?['pass_sql'] ?? ''}';
       }
       if (claveSql.isEmpty) claveSql = _clave;
       if (claveSql.isEmpty) {
@@ -511,8 +519,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
             break;
           }
         }
-        final ent =
-            await Indice.entrada(pass: await _passIndice(), nombre: nombre);
+        final ent = datosAbrir.entrada;
         if (repo.isEmpty) repo = '${ent?['hf_repo'] ?? ''}';
         token = '${ent?['hf_token'] ?? ''}';
         if (archivo.isEmpty) {
@@ -536,18 +543,11 @@ extension MoldesCrudExt on _MediaBlockScreenState {
         }
       } catch (_) {}
       try {
-        final passIndice = await _passIndice();
-        final teleMeta = await Indice.manifiestoTelegram(
-          pass: passIndice,
-          nombre: nombre,
-        );
+        final teleMeta = datosAbrir.manifiestoTelegram;
         if ('${teleMeta?['modo'] ?? ''}' == 'bot') {
-          final accountId = '${teleMeta?['account_id'] ?? ''}';
-          final account = accountId.isEmpty
-              ? null
-              : await Indice.cuentaNube(pass: passIndice, id: accountId);
+          final account = datosAbrir.cuentaTelegram;
           final legacy = account == null
-              ? await Indice.botTelegram(passIndice)
+              ? datosAbrir.botTelegramLegacy
               : (token: account.token, chatId: account.destino);
           if (legacy.token.isEmpty || legacy.chatId.isEmpty) {
             throw StateError('faltan token/destino del Bot API en index.db');
@@ -590,9 +590,8 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       // Kaggle como fuente de rango si el molde tiene respaldo ahi
       // (credenciales guardadas + entrada en kaggleSubidos).
       try {
-        final passIndice = await _passIndice();
-        final cred = await Indice.credencialesKaggle(passIndice);
-        final subidos = await Indice.kaggleSubidos(passIndice);
+        final cred = datosAbrir.credencialesKaggle;
+        final subidos = datosAbrir.kaggleSubidos;
         final infoKaggle = subidos[nombre];
         if (cred.username.isNotEmpty &&
             cred.key.isNotEmpty &&
@@ -620,9 +619,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       // autenticado) y el indice trae su hash_mld (asi se llama
       // el archivo en el server).
       try {
-        final passIndice = await _passIndice();
-        final destinosSrv =
-            await Indice.destinosServer(pass: passIndice, nombre: nombre);
+        final destinosSrv = datosAbrir.destinosServer;
         if (destinosSrv.isNotEmpty) {
           final p2p = MediaBlockP2P.instancia;
           ConexionP2P? conexionSrv;
@@ -640,9 +637,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
             if (conexionSrv != null) break;
           }
           if (conexionSrv != null) {
-            final entSrv =
-                await Indice.entrada(pass: passIndice, nombre: nombre);
-            final hashMldSrv = '${entSrv?['hash_mld'] ?? ''}';
+            final hashMldSrv = '${datosAbrir.entrada?['hash_mld'] ?? ''}';
             if (hashMldSrv.isNotEmpty) {
               final conexion = conexionSrv;
               final archivoSrv = '$hashMldSrv.mld';

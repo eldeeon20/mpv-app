@@ -102,6 +102,15 @@ class Indice {
   }
 
   static void _tabla(Database db) {
+    // Esquema una vez por archivo: si user_version >= 1 ya se creó
+    // en una apertura anterior y no se repiten los CREATE/ALTER.
+    // (Subir el 1 al agregar migraciones nuevas acá.)
+    try {
+      final v = db.select('PRAGMA user_version;');
+      if (v.isNotEmpty && ((v.first['user_version'] as int?) ?? 0) >= 1) {
+        return;
+      }
+    } catch (_) {}
     db.execute('CREATE TABLE IF NOT EXISTS indice('
         'nombre TEXT PRIMARY KEY, sql TEXT, pass TEXT, pass_sql TEXT, '
         'mld TEXT, '
@@ -277,6 +286,9 @@ class Indice {
             'ALTER TABLE indice ADD COLUMN $c ${c == 'version' ? 'INTEGER' : 'TEXT'};');
       }
     }
+    try {
+      db.execute('PRAGMA user_version = 1;');
+    } catch (_) {}
   }
 
   /// Descifra el índice a un temporal privado (lo crea vacío si no hay).
@@ -350,6 +362,187 @@ class Indice {
     _tabla(caja.db);
 
     return caja;
+  }
+
+  /// Foto del índice para abrir UN molde: UNA apertura y solo las
+  /// tablas que `_abrir` necesita (entrada, manifiesto Telegram con
+  /// su cuenta o el bot legacy, credenciales/subidos de Kaggle y
+  /// destinos de servidor). Antes eran ~8 aperturas del mismo archivo.
+  /// Cada sección que falla queda vacía, como con los try de dominio.
+  static Future<
+      ({
+        Map<String, Object?>? entrada,
+        Map<String, Object?>? manifiestoTelegram,
+        CuentaNube? cuentaTelegram,
+        ({String token, String chatId}) botTelegramLegacy,
+        ({String username, String key}) credencialesKaggle,
+        Map<String, ({String slug, String espacio})> kaggleSubidos,
+        List<Map<String, Object?>> destinosServer,
+      })> datosParaAbrir(String pass, String nombre) async {
+    final caja = await _caja(pass);
+    try {
+      Map<String, Object?>? entrada;
+      try {
+        final rs = caja.db.select(
+          'SELECT * FROM indice WHERE nombre = ?;',
+          [nombre],
+        );
+        if (rs.isNotEmpty) entrada = await IndiceMoldes._filaDe(caja, rs.first);
+      } catch (_) {}
+
+      // Manifiesto Telegram: destino prioridad 0, si no tabla vieja.
+      Map<String, Object?>? manifiesto;
+      try {
+        final destinos = caja.db.select(
+          'SELECT account_id, chat_id, manifest_file_id, '
+          'manifest_message_id, mld_size, sql_file_id, sql_message_id, '
+          'sql_size, updated_at, message_thread_id '
+          'FROM indice_destinos WHERE nombre = ? AND provider = ? '
+          'ORDER BY prioridad ASC, updated_at ASC LIMIT 1;',
+          [nombre, 'telegram_bot'],
+        );
+        if (destinos.isNotEmpty) {
+          final row = destinos.first;
+          manifiesto = {
+            'modo': 'bot',
+            'account_id': '${row['account_id'] ?? ''}',
+            'chat_id': '${row['chat_id'] ?? ''}',
+            'manifest_file_id': '${row['manifest_file_id'] ?? ''}',
+            'manifest_message_id': (row['manifest_message_id'] as int?) ?? 0,
+            'mld_size': (row['mld_size'] as int?) ?? 0,
+            'sql_file_id': '${row['sql_file_id'] ?? ''}',
+            'sql_message_id': (row['sql_message_id'] as int?) ?? 0,
+            'sql_size': (row['sql_size'] as int?) ?? 0,
+            'message_thread_id': row['message_thread_id'] as int?,
+            'updated_at': (row['updated_at'] as int?) ?? 0,
+          };
+        } else {
+          final rows = caja.db.select(
+            'SELECT modo, account_id, chat_id, manifest_file_id, '
+            'manifest_message_id, mld_size, sql_file_id, sql_message_id, '
+            'sql_size, updated_at, message_thread_id '
+            'FROM indice_telegram WHERE nombre = ?;',
+            [nombre],
+          );
+          if (rows.isNotEmpty) {
+            final row = rows.first;
+            manifiesto = {
+              'modo': '${row['modo'] ?? ''}',
+              'account_id': '${row['account_id'] ?? ''}',
+              'chat_id': '${row['chat_id'] ?? ''}',
+              'manifest_file_id': '${row['manifest_file_id'] ?? ''}',
+              'manifest_message_id':
+                  (row['manifest_message_id'] as int?) ?? 0,
+              'mld_size': (row['mld_size'] as int?) ?? 0,
+              'sql_file_id': '${row['sql_file_id'] ?? ''}',
+              'sql_message_id': (row['sql_message_id'] as int?) ?? 0,
+              'sql_size': (row['sql_size'] as int?) ?? 0,
+              'message_thread_id': row['message_thread_id'] as int?,
+              'updated_at': (row['updated_at'] as int?) ?? 0,
+            };
+          }
+        }
+      } catch (_) {}
+
+      // Cuenta del manifiesto, directa por id (sin la migración de
+      // cuentasNube: si no está, _abrir cae al bot legacy de abajo).
+      CuentaNube? cuenta;
+      final accountId = '${manifiesto?['account_id'] ?? ''}';
+      if (accountId.isNotEmpty) {
+        try {
+          final rs = caja.db.select(
+            'SELECT account_id, provider, name, destination, secret '
+            'FROM cloud_accounts WHERE account_id = ? LIMIT 1;',
+            [accountId],
+          );
+          if (rs.isNotEmpty) cuenta = CuentaNube.fromRow(rs.first);
+        } catch (_) {}
+      }
+
+      var botLegacy = (token: '', chatId: '');
+      try {
+        final rows = caja.db.select(
+          'SELECT token, chat_id FROM telegram_bot_config LIMIT 1;',
+        );
+        if (rows.isNotEmpty) {
+          botLegacy = (
+            token: '${rows.first['token'] ?? ''}',
+            chatId: '${rows.first['chat_id'] ?? ''}',
+          );
+        }
+      } catch (_) {}
+
+      // Kaggle: cuentas nuevas primero, token viejo después.
+      var credKaggle = (username: '', key: '');
+      try {
+        final r = caja.db.select(
+          "SELECT destination, secret FROM cloud_accounts "
+          "WHERE provider = 'kaggle' ORDER BY name LIMIT 1;",
+        );
+        if (r.isNotEmpty) {
+          credKaggle = (
+            username: '${r.first['destination'] ?? ''}',
+            key: '${r.first['secret'] ?? ''}',
+          );
+        } else {
+          final viejo = caja.db
+              .select('SELECT username, key FROM kaggle_config LIMIT 1;');
+          if (viejo.isNotEmpty) {
+            credKaggle = (
+              username: '${viejo.first['username'] ?? ''}',
+              key: '${viejo.first['key'] ?? ''}',
+            );
+          }
+        }
+      } catch (_) {}
+
+      var subidos = <String, ({String slug, String espacio})>{};
+      try {
+        final filas = caja.db.select(
+          "SELECT molde, slug, COALESCE(espacio, 'dataset') AS espacio "
+          'FROM kaggle_subidos WHERE molde = ?;',
+          [nombre],
+        );
+        subidos = {
+          for (final f in filas)
+            '${f['molde']}': (
+              slug: '${f['slug']}',
+              espacio: '${f['espacio']}',
+            ),
+        };
+      } catch (_) {}
+
+      var destinosSrv = <Map<String, Object?>>[];
+      try {
+        destinosSrv = [
+          for (final r in caja.db.select(
+            'SELECT nombre, server, mld_size, sql_size, updated_at '
+            'FROM p2p_destinos WHERE nombre = ? '
+            'ORDER BY updated_at DESC;',
+            [nombre],
+          ))
+            {
+              'nombre': '${r['nombre'] ?? ''}',
+              'server': '${r['server'] ?? ''}',
+              'mld_size': (r['mld_size'] as int?) ?? 0,
+              'sql_size': (r['sql_size'] as int?) ?? 0,
+              'updated_at': (r['updated_at'] as int?) ?? 0,
+            },
+        ];
+      } catch (_) {}
+
+      return (
+        entrada: entrada,
+        manifiestoTelegram: manifiesto,
+        cuentaTelegram: cuenta,
+        botTelegramLegacy: botLegacy,
+        credencialesKaggle: credKaggle,
+        kaggleSubidos: subidos,
+        destinosServer: destinosSrv,
+      );
+    } finally {
+      caja.cerrar();
+    }
   }
 
   static Object? _col(Row r, String c) {
@@ -499,6 +692,7 @@ class Indice {
   // --- dominio moldes (indice_moldes.dart): wrappers ---
   /// Índice liviano: solo QUÉ sql + SU pass (+ .mld y números).
   static Future<List<Map<String, Object?>>> listarRaw(String pass) => IndiceMoldes.listarRaw(pass);
+  static Future<List<({String nombre, String passSql})>> resumenesBusqueda(String pass) => IndiceMoldes.resumenesBusqueda(pass);
   /// Una entrada del índice (relación: qué sql + su pass + rutas).
   static Future<Map<String, Object?>?> entrada({
     required String pass,
