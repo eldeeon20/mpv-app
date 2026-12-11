@@ -52,9 +52,16 @@ extension MbNubeExt on _MediaBlockScreenState {
         );
       }
       // Lista de servers (todos, no solo este molde): moldes
-      // movidos y MB totales respaldados (mld+sql, de p2p_destinos).
+      // movidos, MB totales respaldados (mld+sql, de p2p_destinos)
+      // y última actividad registrada.
       String fmtMbSrv(int b) =>
           '${(b / (1024 * 1024)).toStringAsFixed(1)} MB';
+      String fmtFechaSrv(int ms) {
+        if (ms <= 0) return 'sin actividad';
+        final d = DateTime.fromMillisecondsSinceEpoch(ms);
+        String dos(int n) => n.toString().padLeft(2, '0');
+        return '${dos(d.day)}/${dos(d.month)} ${dos(d.hour)}:${dos(d.minute)}';
+      }
 
       final lineasSrv = <String>[];
       for (final s in resumenesSrv) {
@@ -62,7 +69,9 @@ extension MbNubeExt on _MediaBlockScreenState {
         if (server.isEmpty) continue;
         final moldes = (s['moldes'] as num?)?.toInt() ?? 0;
         final total = (s['total_bytes'] as num?)?.toInt() ?? 0;
-        lineasSrv.add('$server · $moldes molde(s) · ${fmtMbSrv(total)} total');
+        final ultima = (s['ultima_actividad'] as num?)?.toInt() ?? 0;
+        lineasSrv.add('$server · $moldes molde(s) · '
+            '${fmtMbSrv(total)} total · últ. actividad ${fmtFechaSrv(ultima)}');
       }
 
       if (!mounted) return;
