@@ -655,9 +655,15 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       // esta registrado en un server ACTIVO (conectado y
       // autenticado) y el indice trae su hash_mld (asi se llama
       // el archivo en el server).
+      String? avisoSinServer;
       try {
         final destinosSrv = datosAbrir.destinosServer;
         if (destinosSrv.isNotEmpty) {
+          final nombresSrv = destinosSrv
+              .map((d) => '${d['server'] ?? ''}')
+              .where((s) => s.isNotEmpty)
+              .toSet()
+              .join(', ');
           final p2p = MediaBlockP2P.instancia;
           ConexionP2P? conexionSrv;
           for (final d in destinosSrv) {
@@ -690,7 +696,16 @@ extension MoldesCrudExt on _MediaBlockScreenState {
               ));
               _add('· remoto Servidor listo (${conexion.nombre}: '
                   '$archivoSrv, solo lo no cacheado)');
+            } else {
+              avisoSinServer = 'hay copia en el server "$nombresSrv" '
+                  '(conectado), pero el índice no trae el hash_mld '
+                  'de "$nombre" para pedirla';
             }
+          }
+          if (conexionSrv == null) {
+            avisoSinServer = 'hay copia en el server "$nombresSrv" pero '
+                'ningún server está conectado y autenticado ahora '
+                '(el WS escucha en 9999 esperando al server)';
           }
         }
       } catch (e) {
@@ -700,10 +715,12 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       CreateMoldeSql.remoto =
           FuenteRangoPool.remotoDe(nombre, fuentesRango, log: _add);
       if (m == null && CreateMoldeSql.remoto == null) {
-        _add('⚠ "$nombre" no tiene .mld local ni una copia remota configurada. '
-            'Si la copia está en Telegram, restaurá el respaldo actualizado '
-            'de indice.db desde Mensajes guardados; el Bot no puede buscar '
-            'archivos sin los file_id guardados en ese índice.');
+        _add(avisoSinServer != null
+            ? '⚠ "$nombre" no tiene .mld local utilizable: $avisoSinServer.'
+            : '⚠ "$nombre" no tiene .mld local ni una copia remota configurada. '
+                'Si la copia está en Telegram, restaurá el respaldo actualizado '
+                'de indice.db desde Mensajes guardados; el Bot no puede buscar '
+                'archivos sin los file_id guardados en ese índice.');
       }
       if (!mounted) return;
       // Recién acá, con el remoto ya configurado: filasDe() lee el
@@ -774,7 +791,7 @@ extension MoldesCrudExt on _MediaBlockScreenState {
       // en orden y el grid se llena sin saltar grillas).
       _preFetchMinis(nombre, info, hijosDe(filas, _rutaExp).directos);
     } catch (e) {
-      _add('✗ abrir: $e');
+      _add('✗ abrir: ${e is StateError ? e.message : e}');
     }
   }
 }

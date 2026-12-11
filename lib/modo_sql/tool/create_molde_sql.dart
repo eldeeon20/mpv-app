@@ -190,8 +190,9 @@ class CreateMoldeSql {
       final readRange = remoto;
       if (readRange == null) {
         throw StateError(
-          'mediablock: sin copia remota configurada para "$info.nombre" '
-          '(index.db no tiene file_id del hash.db o no se pudo bajar)',
+          'mediablock: sin copia remota configurada para "${info.nombre}" '
+          '(sin .mld local y sin fuente de rango disponible: '
+          'HF/Telegram/Kaggle/server)',
         );
       }
       if (info.total < ShakeXorMolde.headerLength) {
