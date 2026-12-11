@@ -3,11 +3,65 @@ part of '../mediablock_screen.dart';
 /// Flujos Hugging Face: subir/bajar molde, SQL e indice.
 /// Extension de _MediaBlockScreenState (ver mediablock_screen.dart).
 extension MbHfFlujosExt on _MediaBlockScreenState {
+  /// HF en dos pasos (como Kaggle): cuenta primero, después repo +
+  /// visibilidad. El repo viene precargado de la cuenta pero se
+  /// puede cambiar a mano (debe ser de esa cuenta: se sube con su
+  /// token). La visibilidad solo aplica si el repo se crea ahora;
+  /// uno existente conserva la suya. null = cancelar.
+  Future<({bool privado, String repo})?> _elegirRepoPrivadoHf(
+      CuentaNube cuenta) async {
+    if (!mounted) return null;
+    final repoCtrl = TextEditingController(text: cuenta.destino);
+    final elegido = await showDialog<({bool privado, String repo})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Hugging Face · ${cuenta.nombre}'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: repoCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Repo (usuario/repo)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text('¿Dónde lo guardo? Se aplica solo si el repo '
+                  'se crea ahora; si ya existe, conserva su visibilidad.'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar')),
+          FilledButton.tonal(
+              onPressed: () => Navigator.pop(
+                  ctx, (privado: false, repo: repoCtrl.text.trim())),
+              child: const Text('Público')),
+          FilledButton.tonal(
+              onPressed: () => Navigator.pop(
+                  ctx, (privado: true, repo: repoCtrl.text.trim())),
+              child: const Text('Privado')),
+        ],
+      ),
+    );
+    repoCtrl.dispose();
+    if (elegido == null || elegido.repo.isEmpty) return null;
+    return elegido;
+  }
+
   Future<void> _subirMoldeHfDesdeNube(String nombre) async {
     if (_hfOcupado) return;
     final cuenta =
         await _elegirCuentaNube('huggingface', nombres: [nombre]);
     if (cuenta == null || !mounted) return;
+    final elegido = await _elegirRepoPrivadoHf(cuenta);
+    if (elegido == null || !mounted) return;
     setState(() => _hfOcupado = true);
     try {
       final passIndice = await _passIndice();
@@ -23,7 +77,7 @@ extension MbHfFlujosExt on _MediaBlockScreenState {
       await Indice.guardarHf(
         pass: passIndice,
         nombre: nombre,
-        hfRepo: cuenta.destino,
+        hfRepo: elegido.repo,
         hfToken: cuenta.token,
       );
       await _puenteHf.subirMolde(
@@ -31,15 +85,16 @@ extension MbHfFlujosExt on _MediaBlockScreenState {
         claveSql: claveSql,
         nombre: nombre,
         conIndice: false,
+        privado: elegido.privado,
         log: _add,
       );
-      _add('✓ "$nombre" subido a ${cuenta.nombre} (${cuenta.destino})');
+      _add('✓ "$nombre" subido a ${cuenta.nombre} (${elegido.repo})');
       await CreateMoldeSql.anotarRespaldo(
         claveSql: claveSql,
         molde: nombre,
         proveedor: 'huggingface',
         cuenta: cuenta.id,
-        destino: cuenta.destino,
+        destino: elegido.repo,
       );
       await _refrescarMoldes();
     } catch (e) {
@@ -59,12 +114,14 @@ extension MbHfFlujosExt on _MediaBlockScreenState {
     }
     final cuenta = await _elegirCuentaNube('huggingface');
     if (cuenta == null || !mounted) return;
+    final elegido = await _elegirRepoPrivadoHf(cuenta);
+    if (elegido == null || !mounted) return;
     setState(() => _hfOcupado = true);
     try {
       await Indice.guardarHf(
         pass: await _passIndice(),
         nombre: m,
-        hfRepo: cuenta.destino,
+        hfRepo: elegido.repo,
         hfToken: cuenta.token,
       );
       await _puenteHf.subirMolde(
@@ -72,6 +129,7 @@ extension MbHfFlujosExt on _MediaBlockScreenState {
         claveSql: _clave,
         nombre: m,
         conIndice: false,
+        privado: elegido.privado,
         log: _add,
       );
       await CreateMoldeSql.anotarRespaldo(
@@ -79,7 +137,7 @@ extension MbHfFlujosExt on _MediaBlockScreenState {
         molde: m,
         proveedor: 'huggingface',
         cuenta: cuenta.id,
-        destino: cuenta.destino,
+        destino: elegido.repo,
       );
       if (mounted) setState(() {});
     } catch (e) {

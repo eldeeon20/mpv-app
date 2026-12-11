@@ -78,11 +78,15 @@ class PuenteHf {
     );
   }
 
-  /// Crea el repo privado si falta (exist_ok, no falla si ya está).
+  /// Crea el repo si falta (exist_ok, no falla si ya está). La
+  /// visibilidad elegida solo aplica si el repo se crea ahora; uno
+  /// existente conserva la suya.
   Future<void> asegurarRepo({
     required String repoId,
     required String token,
     String repoType = 'dataset',
+    bool privado = true,
+    void Function(String s)? log,
   }) async {
     await init(token);
     final existe = await _hf.repoExists(repoId: repoId, repoType: repoType);
@@ -90,8 +94,9 @@ class PuenteHf {
       await _hf.createRepository(
         repoId: repoId,
         repoType: repoType,
-        private: true,
+        private: privado,
       );
+      log?.call('· repo HF creado ${privado ? 'privado' : 'público'}: $repoId');
     }
   }
 
@@ -110,6 +115,7 @@ class PuenteHf {
     required String nombre,
     String repoType = 'dataset',
     bool conIndice = true,
+    bool privado = true,
     void Function(String s)? log,
   }) async {
     final ent = await Indice.entrada(pass: passIndice, nombre: nombre);
@@ -122,7 +128,8 @@ class PuenteHf {
       throw StateError('puente_hf: "$nombre" sin repo/token '
           '(guardalos primero con Indice.guardarHf)');
     }
-    await asegurarRepo(repoId: repo, token: token, repoType: repoType);
+    await asegurarRepo(
+        repoId: repo, token: token, repoType: repoType, privado: privado, log: log);
     final version = DateTime.now().millisecondsSinceEpoch;
     var hashMld = '';
     var hashSql = '';
@@ -413,6 +420,7 @@ class PuenteHf {
     required List<String> nombres,
     String repoType = 'dataset',
     bool conIndice = true,
+    bool privado = true,
     void Function(String s)? log,
   }) async {
     var subidos = 0;
@@ -467,6 +475,7 @@ class PuenteHf {
           nombre: nombre,
           repoType: repoType,
           conIndice: conIndice,
+          privado: privado,
           log: log,
         );
         subidos++;

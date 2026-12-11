@@ -198,13 +198,15 @@ extension MbNubeExt on _MediaBlockScreenState {
     final nombres = _selSubir.toList()..sort();
     final cuenta = await _elegirCuentaNube('huggingface', nombres: nombres);
     if (cuenta == null || !mounted) return;
+    final elegido = await _elegirRepoPrivadoHf(cuenta);
+    if (elegido == null || !mounted) return;
     setState(() => _hfOcupado = true);
     try {
       for (final nombre in nombres) {
         await Indice.guardarHf(
           pass: await _passIndice(),
           nombre: nombre,
-          hfRepo: cuenta.destino,
+          hfRepo: elegido.repo,
           hfToken: cuenta.token,
         );
       }
@@ -213,6 +215,7 @@ extension MbNubeExt on _MediaBlockScreenState {
         claveSql: _clave,
         nombres: nombres,
         conIndice: false,
+        privado: elegido.privado,
         log: _add,
       );
       _add('✓ subida selección: ${r.subidos} subido(s), '
@@ -226,7 +229,7 @@ extension MbNubeExt on _MediaBlockScreenState {
           molde: n,
           proveedor: 'huggingface',
           cuenta: cuenta.id,
-          destino: cuenta.destino,
+          destino: elegido.repo,
         );
       }
       await _refrescarMoldes();

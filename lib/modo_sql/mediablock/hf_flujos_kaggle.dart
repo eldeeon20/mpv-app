@@ -3,6 +3,22 @@ part of '../mediablock_screen.dart';
 /// Flujos Kaggle: elegir cuenta y subir molde.
 /// Extension de _MediaBlockScreenState (ver mediablock_screen.dart).
 extension MbKaggleFlujosExt on _MediaBlockScreenState {
+  /// Slug de Kaggle desde un texto libre: se queda con el último
+  /// tramo tras `/` (acepta `usuario/slug`), minúsculas y guiones.
+  /// null si no queda nada utilizable.
+  String? _normalizarSlugKaggle(String texto) {
+    final limpio = texto.trim().split('/').last;
+    final base = limpio
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    if (base.isEmpty) return null;
+    return base.length >= 6 ? base : 'mpv-$base';
+  }
+
+  String _slugKaggleDe(String nombre) =>
+      _normalizarSlugKaggle(nombre) ?? 'mpv-molde';
+
   /// Sube el `.mld` de un molde a Kaggle como dataset privado.
   /// El nombre remoto se deriva del molde; si el dataset ya existe
   /// se crea una versión nueva, si no se crea el dataset.
@@ -30,7 +46,8 @@ extension MbKaggleFlujosExt on _MediaBlockScreenState {
       return 'usado ${fmt(usado)} · libre ${fmt(libre)}';
     }
 
-    final elegido = await showDialog<String>(
+    final slugCtrl = TextEditingController(text: _slugKaggleDe(nombre));
+    final elegido = await showDialog<({String espacio, String slug})>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Kaggle · ${cuenta.nombre}'),
@@ -41,6 +58,14 @@ extension MbKaggleFlujosExt on _MediaBlockScreenState {
             Text('Dataset: ${espacio == null ? 'sin dato' : txt(espacio.datasets)}'),
             Text('Modelo: ${espacio == null ? 'sin dato' : txt(espacio.modelos)}'),
             const SizedBox(height: 12),
+            TextField(
+              controller: slugCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Slug del repo (sin usuario)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
             const Text('¿Dónde lo guardo?'),
           ],
         ),
@@ -49,22 +74,35 @@ extension MbKaggleFlujosExt on _MediaBlockScreenState {
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Cancelar')),
           FilledButton.tonal(
-              onPressed: () => Navigator.pop(ctx, 'dataset'),
+              onPressed: () =>
+                  Navigator.pop(ctx, (espacio: 'dataset', slug: slugCtrl.text)),
               child: const Text('Dataset')),
           FilledButton.tonal(
-              onPressed: () => Navigator.pop(ctx, 'model'),
+              onPressed: () =>
+                  Navigator.pop(ctx, (espacio: 'model', slug: slugCtrl.text)),
               child: const Text('Modelo')),
         ],
       ),
     );
+    final slugTexto = slugCtrl.text;
+    slugCtrl.dispose();
     if (elegido == null) return;
+    final slugFinal = _normalizarSlugKaggle(slugTexto);
+    if (slugFinal == null) {
+      _add('✗ Kaggle: slug vacío, no se sube');
+      return;
+    }
     await _kaggleSubirMolde(
-        soloNombre: nombre, espacio: elegido, cuenta: cuenta);
+        soloNombre: nombre,
+        espacio: elegido.espacio,
+        cuenta: cuenta,
+        slugRepo: slugFinal);
   }
   Future<void> _kaggleSubirMolde(
       {String? soloNombre,
       String espacio = 'dataset',
-      CuentaNube? cuenta}) async {
+      CuentaNube? cuenta,
+      String? slugRepo}) async {
     final nombres = soloNombre != null
         ? [soloNombre]
         : (_selSubir.isNotEmpty
@@ -93,13 +131,7 @@ extension MbKaggleFlujosExt on _MediaBlockScreenState {
           if (!await archivo.exists()) {
             throw StateError('no hay .mld local de "$nombre"');
           }
-          final slugBase = nombre
-              .toLowerCase()
-              .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
-              .replaceAll(RegExp(r'^-|-$'), '');
-          final slug = slugBase.length >= 6
-              ? slugBase
-              : 'mpv-${slugBase.isEmpty ? 'molde' : slugBase}';
+          final slug = slugRepo ?? _slugKaggleDe(nombre);
           // Aviso previo desde la SQL DEL MOLDE (cuenta + espacio);
           // sin fila ahi, alcanza la marca del indice (cuenta vieja
           // desconocida). Misma cuenta+espacio: no se resube.
