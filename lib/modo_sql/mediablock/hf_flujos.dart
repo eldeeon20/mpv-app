@@ -13,6 +13,7 @@ extension MbNubeExt on _MediaBlockScreenState {
           await Indice.destinosMolde(pass: pass, nombre: nombre);
       final destinosSrv =
           await Indice.destinosServer(pass: pass, nombre: nombre);
+      final resumenesSrv = await Indice.resumenesServidores(pass);
       final manifiesto =
           await Indice.manifiestoTelegram(pass: pass, nombre: nombre);
       final repos = <String>{
@@ -49,6 +50,44 @@ extension MbNubeExt on _MediaBlockScreenState {
           await CreateMoldeSql.respaldosDe(
               claveSql: claveSqlNube, molde: nombre),
         );
+      }
+      // Lista de servers (todos, no solo este molde): moldes
+      // movidos, tráfico promedio/total en MB y última actividad
+      // registrada en p2p_destinos + conexión en vivo si la hay.
+      String fmtMbSrv(int b) =>
+          '${(b / (1024 * 1024)).toStringAsFixed(1)} MB';
+      String fmtFechaSrv(int ms) {
+        if (ms <= 0) return 'sin actividad';
+        final d = DateTime.fromMillisecondsSinceEpoch(ms);
+        String dos(int n) => n.toString().padLeft(2, '0');
+        return '${dos(d.day)}/${dos(d.month)} ${dos(d.hour)}:${dos(d.minute)}';
+      }
+
+      final lineasSrv = <String>[];
+      for (final s in resumenesSrv) {
+        final server = '${s['server'] ?? ''}';
+        if (server.isEmpty) continue;
+        final moldes = (s['moldes'] as num?)?.toInt() ?? 0;
+        final total = (s['total_bytes'] as num?)?.toInt() ?? 0;
+        final prom = (s['promedio_bytes'] as num?)?.toInt() ?? 0;
+        final ultima = (s['ultima_actividad'] as num?)?.toInt() ?? 0;
+        ConexionP2P? con;
+        for (final c in MediaBlockP2P.instancia.conexiones.values) {
+          if (c.nombre == server) {
+            con = c;
+            break;
+          }
+        }
+        final estado = con == null
+            ? 'sin conexión ahora'
+            : (con.autenticado && con.conectado
+                ? 'conectado ✓'
+                : (con.conectado
+                    ? 'conectado sin auth'
+                    : 'sin conexión ahora'));
+        lineasSrv.add('$server · $moldes molde(s) · '
+            'prom ${fmtMbSrv(prom)}/molde (${fmtMbSrv(total)} total) · '
+            'últ. actividad ${fmtFechaSrv(ultima)} · $estado');
       }
 
       if (!mounted) return;
@@ -98,18 +137,29 @@ extension MbNubeExt on _MediaBlockScreenState {
                   const SizedBox(height: 14),
                   const Text('Servidor de bloques',
                       style: TextStyle(fontWeight: FontWeight.bold)),
-                  if (destinosSrv.isEmpty)
-                    const Text('Sin copia en servidor.')
-                  else
-                    for (final d in destinosSrv)
+                  if (lineasSrv.isEmpty)
+                    const Text('Sin servidores registrados.')
+                  else ...[
+                    for (final linea in lineasSrv)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          '${d['server'] ?? 'server'} · '
-                          '${((d['mld_size'] as num?) ?? 0) ~/ 1024} KB mld'
-                          '${((d['sql_size'] as num?) ?? 0) > 0 ? ' + sql' : ''}',
-                        ),
+                        child: Text(linea),
                       ),
+                    if (destinosSrv.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      const Text('En este molde:',
+                          style: TextStyle(fontWeight: FontWeight.w600)),
+                      for (final d in destinosSrv)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            '${d['server'] ?? 'server'} · '
+                            '${((d['mld_size'] as num?) ?? 0) ~/ 1024} KB mld'
+                            '${((d['sql_size'] as num?) ?? 0) > 0 ? ' + sql' : ''}',
+                          ),
+                        ),
+                    ],
+                  ],
                   const SizedBox(height: 14),
                   const Text('Respaldos (SQL del molde)',
                       style: TextStyle(fontWeight: FontWeight.bold)),

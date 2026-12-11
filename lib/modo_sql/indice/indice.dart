@@ -919,6 +919,10 @@ class Indice {
     required String pass,
     required String nombre,
   }) => IndiceServidor.destinosServer(pass: pass, nombre: nombre);
+  /// Resumen por server (moldes, bytes, promedio y última actividad).
+  static Future<List<Map<String, Object?>>> resumenesServidores(
+          String pass) =>
+      IndiceServidor.resumenesServidores(pass);
   /// Guarda (o pisa) un servidor P2P para reconectar y autenticar solo.
   static Future<void> guardarServidorP2P({
     String pass = '',

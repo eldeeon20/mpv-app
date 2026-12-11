@@ -57,6 +57,57 @@ class IndiceServidor {
     }
   }
 
+  /// Resumen por server sobre `p2p_destinos`: moldes movidos,
+  /// bytes (mld+sql) y última actividad registrada. Incluye los
+  /// servers registrados sin ningún molde (todo en 0). Ordenado
+  /// por última actividad, más reciente primero.
+  static Future<List<Map<String, Object?>>> resumenesServidores(
+      String pass) async {
+    final caja = await Indice._caja(pass);
+    try {
+      final porServer = <String, Map<String, Object?>>{};
+      Map<String, Object?> fila(String server) =>
+          porServer.putIfAbsent(
+            server,
+            () => <String, Object?>{
+              'server': server,
+              'moldes': 0,
+              'total_bytes': 0,
+              'promedio_bytes': 0,
+              'ultima_actividad': 0,
+            },
+          );
+      for (final r in caja.db.select('SELECT nombre FROM p2p_servers;')) {
+        final s = '${r['nombre'] ?? ''}';
+        if (s.isNotEmpty) fila(s);
+      }
+      for (final r in caja.db.select(
+        'SELECT server, COUNT(*) AS moldes, '
+        'COALESCE(SUM(mld_size), 0) AS mld, '
+        'COALESCE(SUM(sql_size), 0) AS sql, '
+        'COALESCE(MAX(updated_at), 0) AS ultima '
+        'FROM p2p_destinos GROUP BY server;',
+      )) {
+        final s = '${r['server'] ?? ''}';
+        if (s.isEmpty) continue;
+        final f = fila(s);
+        final moldes = (r['moldes'] as num?)?.toInt() ?? 0;
+        final total = ((r['mld'] as num?) ?? 0).toInt() +
+            ((r['sql'] as num?) ?? 0).toInt();
+        f['moldes'] = moldes;
+        f['total_bytes'] = total;
+        f['promedio_bytes'] = moldes > 0 ? total ~/ moldes : 0;
+        f['ultima_actividad'] = (r['ultima'] as num?)?.toInt() ?? 0;
+      }
+      final out = porServer.values.toList()
+        ..sort((a, b) => ((b['ultima_actividad'] as num?)?.toInt() ?? 0)
+            .compareTo((a['ultima_actividad'] as num?)?.toInt() ?? 0));
+      return out;
+    } finally {
+      caja.cerrar();
+    }
+  }
+
   /// Guarda (o pisa) un servidor P2P para reconectar y autenticar solo.
   static Future<void> guardarServidorP2P({
     String pass = '',
