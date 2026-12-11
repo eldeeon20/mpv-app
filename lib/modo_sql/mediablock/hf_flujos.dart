@@ -52,16 +52,9 @@ extension MbNubeExt on _MediaBlockScreenState {
         );
       }
       // Lista de servers (todos, no solo este molde): moldes
-      // movidos, tráfico promedio/total en MB y última actividad
-      // registrada en p2p_destinos + conexión en vivo si la hay.
+      // movidos y MB totales respaldados (mld+sql, de p2p_destinos).
       String fmtMbSrv(int b) =>
           '${(b / (1024 * 1024)).toStringAsFixed(1)} MB';
-      String fmtFechaSrv(int ms) {
-        if (ms <= 0) return 'sin actividad';
-        final d = DateTime.fromMillisecondsSinceEpoch(ms);
-        String dos(int n) => n.toString().padLeft(2, '0');
-        return '${dos(d.day)}/${dos(d.month)} ${dos(d.hour)}:${dos(d.minute)}';
-      }
 
       final lineasSrv = <String>[];
       for (final s in resumenesSrv) {
@@ -69,25 +62,7 @@ extension MbNubeExt on _MediaBlockScreenState {
         if (server.isEmpty) continue;
         final moldes = (s['moldes'] as num?)?.toInt() ?? 0;
         final total = (s['total_bytes'] as num?)?.toInt() ?? 0;
-        final prom = (s['promedio_bytes'] as num?)?.toInt() ?? 0;
-        final ultima = (s['ultima_actividad'] as num?)?.toInt() ?? 0;
-        ConexionP2P? con;
-        for (final c in MediaBlockP2P.instancia.conexiones.values) {
-          if (c.nombre == server) {
-            con = c;
-            break;
-          }
-        }
-        final estado = con == null
-            ? 'sin conexión ahora'
-            : (con.autenticado && con.conectado
-                ? 'conectado ✓'
-                : (con.conectado
-                    ? 'conectado sin auth'
-                    : 'sin conexión ahora'));
-        lineasSrv.add('$server · $moldes molde(s) · '
-            'prom ${fmtMbSrv(prom)}/molde (${fmtMbSrv(total)} total) · '
-            'últ. actividad ${fmtFechaSrv(ultima)} · $estado');
+        lineasSrv.add('$server · $moldes molde(s) · ${fmtMbSrv(total)} total');
       }
 
       if (!mounted) return;
