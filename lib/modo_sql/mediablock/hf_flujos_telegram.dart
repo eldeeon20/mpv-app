@@ -157,11 +157,35 @@ extension MbTelegramFlujosExt on _MediaBlockScreenState {
           progreso: progreso,
         );
 
+    // Nombre de topic (no numérico): hay que CREARLO antes de subir.
+    // Subir primero sin hilo "funciona" (el archivo cae al General del
+    // grupo foro) y el topic nunca se creaba: la creación solo se
+    // intentaba si esa primera subida fallaba.
+    var hiloRecienCreado = false;
+    if (thread == null && topic.isNotEmpty && topicNumerico == null) {
+      try {
+        thread = await _telegramBot.crearTopic(
+          token: token,
+          chatId: chatId,
+          nombre: nombreTopic,
+        );
+        hiloRecienCreado = true;
+        _add('· topic "$nombreTopic" creado ($thread)');
+      } catch (e2) {
+        _add('⚠ topic "$nombreTopic" falló: $e2; se sube al general');
+        thread = null;
+      }
+    }
+
     try {
       manifest = await subir(thread);
     } catch (e) {
-      if (topic.isEmpty && thread == null) rethrow;
-      // El topic puede no existir: se crea con el nombre pedido y reintenta.
+      // Sin hilo (general) o con el recién creado, el error es real
+      // (red/archivo): no hay fallback útil, y crear otro topic
+      // duplicaría.
+      if (thread == null || hiloRecienCreado) rethrow;
+      // Hilo por ID que ya no existe: se crea con nombre por defecto
+      // y se reintenta una vez.
       try {
         thread = await _telegramBot.crearTopic(
           token: token,
