@@ -32,6 +32,44 @@ extension MbKaggleFlujosExt on _MediaBlockScreenState {
           token: cuenta.token, owner: cuenta.destino);
     } catch (_) {}
     if (!mounted) return;
+    // Ya subido (SQL del molde, tabla respaldos por cuenta). El
+    // índice solo guarda molde->slug/espacio, sin cuenta: ese
+    // respaldo se marca aparte.
+    var yaDatasetTxt = '';
+    var yaModelTxt = '';
+    try {
+      final claveSqlYa = _passSqlPorMolde[nombre] ??
+          '${(await Indice.entrada(pass: await _passIndice(), nombre: nombre))?['pass_sql'] ?? ''}';
+      if (claveSqlYa.isNotEmpty) {
+        for (final r in await CreateMoldeSql.respaldosDe(
+            claveSql: claveSqlYa, molde: nombre)) {
+          if (r.proveedor != 'kaggle') continue;
+          if (r.cuenta.trim().toLowerCase() !=
+              cuenta.destino.trim().toLowerCase()) {
+            continue;
+          }
+          if (r.espacio == 'model') {
+            yaModelTxt = 'Ya subido en esta cuenta · Modelo: ${r.destino}';
+          } else {
+            yaDatasetTxt = 'Ya subido en esta cuenta · Dataset: ${r.destino}';
+          }
+        }
+      }
+      if (yaDatasetTxt.isEmpty && yaModelTxt.isEmpty) {
+        final previo =
+            (await Indice.kaggleSubidos(await _passIndice()))[nombre];
+        if (previo != null) {
+          final txtPrev =
+              'Ya subido · ${previo.espacio}(${previo.slug}) — el índice no guarda la cuenta';
+          if (previo.espacio == 'model') {
+            yaModelTxt = txtPrev;
+          } else {
+            yaDatasetTxt = txtPrev;
+          }
+        }
+      }
+    } catch (_) {}
+    if (!mounted) return;
     // Decimal (1000), igual que la cuota de Kaggle: 200 GB, no GiB.
     String fmt(int b) {
       if (b < 1000 * 1000) return '${(b / 1000).toStringAsFixed(0)} KB';
@@ -57,6 +95,8 @@ extension MbKaggleFlujosExt on _MediaBlockScreenState {
           children: [
             Text('Dataset: ${espacio == null ? 'sin dato' : txt(espacio.datasets)}'),
             Text('Modelo: ${espacio == null ? 'sin dato' : txt(espacio.modelos)}'),
+            if (yaDatasetTxt.isNotEmpty) Text(yaDatasetTxt),
+            if (yaModelTxt.isNotEmpty) Text(yaModelTxt),
             const SizedBox(height: 12),
             TextField(
               controller: slugCtrl,
@@ -154,8 +194,10 @@ extension MbKaggleFlujosExt on _MediaBlockScreenState {
           }
           final mismoEspacio =
               kgPrevios.where((r) => r.espacio == espacio).toList();
-          if (mismoEspacio
-              .any((r) => r.cuenta.isEmpty || r.cuenta == cred.username)) {
+          if (mismoEspacio.any((r) =>
+              r.cuenta.trim().isEmpty ||
+              r.cuenta.trim().toLowerCase() ==
+                  cred.username.trim().toLowerCase())) {
             _add('⚠ Kaggle: esta cuenta (${cred.username}) ya subió '
                 '"$nombre" en $espacio (${mismoEspacio.first.destino}) '
                 '— no se resube');

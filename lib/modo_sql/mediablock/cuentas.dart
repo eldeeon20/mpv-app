@@ -318,6 +318,30 @@ extension CuentasExt on _MediaBlockScreenState {
               yaPorCuenta[id] = (yaPorCuenta[id] ?? 0) + 1;
             }
           }
+          // Kaggle no escribe en indice_destinos: sus subidas por
+          // cuenta viven en la tabla `respaldos` de la SQL del molde
+          // (cuenta = username). Sin esto el selector jamás marcaba
+          // "ya subido" para Kaggle y se resubía el mismo molde.
+          if (provider == 'kaggle') {
+            final claveSql = _passSqlPorMolde[n] ??
+                '${(await Indice.entrada(pass: pi, nombre: n))?['pass_sql'] ?? ''}';
+            if (claveSql.isNotEmpty) {
+              final cuentasYa = <String>{};
+              for (final r in await CreateMoldeSql.respaldosDe(
+                  claveSql: claveSql, molde: n)) {
+                if (r.proveedor != 'kaggle') continue;
+                for (final a in accounts) {
+                  if (a.destino.trim().toLowerCase() ==
+                      r.cuenta.trim().toLowerCase()) {
+                    cuentasYa.add(a.id);
+                  }
+                }
+              }
+              for (final id in cuentasYa) {
+                yaPorCuenta[id] = (yaPorCuenta[id] ?? 0) + 1;
+              }
+            }
+          }
         } catch (_) {}
       }
     }
